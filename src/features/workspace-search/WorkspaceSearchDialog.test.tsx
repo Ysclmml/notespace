@@ -57,12 +57,43 @@ beforeEach(() => localStorage.removeItem(SEARCH_HISTORY_STORAGE_KEY));
 afterEach(() => localStorage.removeItem(SEARCH_HISTORY_STORAGE_KEY));
 
 describe("global workspace contents search dialog", () => {
+  it("browses surrounding nonblank lines without opening a file or searching again", async () => {
+    const next = { ...match, line: 20 };
+    const { props } = mount({
+      search: vi.fn().mockResolvedValue({
+        ...response,
+        matches: [{ ...match, before: [9, "above"], after: [14, "below"] }, next],
+      }),
+    });
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "keyword" } });
+    await search();
+    expect(screen.queryByText("above")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Context" }));
+    expect(screen.getByText("above")).toBeVisible();
+    expect(screen.getByText("below")).toBeVisible();
+    fireEvent.keyDown(input, { key: "ArrowDown", isComposing: true });
+    const announcement = document.querySelector(
+      '.workspace-search__announcement[aria-live="polite"]',
+    );
+    expect(announcement).toBeEmptyDOMElement();
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(announcement).toHaveTextContent("topic.md · Line 12 · 中文 keyword content");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(announcement).toHaveTextContent("Line 20");
+    expect(props.onOpen).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(props.onOpen).toHaveBeenCalledExactlyOnceWith(next);
+    expect(props.search).toHaveBeenCalledTimes(1);
+  });
   it("defaults to all currently open roots and only submits the selected root when narrowed", async () => {
     const { props } = mount();
     const dialog = screen.getByRole("dialog", { name: "Search Workspaces" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(within(dialog).getByRole("searchbox")).toHaveFocus();
-    expect(screen.getByText(/Markdown, code and text file contents on disk/)).toBeVisible();
+    expect(within(dialog).getByRole("searchbox")).toHaveAccessibleDescription(
+      "Searches saved content only",
+    );
     expect(
       screen.queryByText(/not your whole computer or closed recent workspaces/),
     ).toBeNull();
@@ -75,10 +106,12 @@ describe("global workspace contents search dialog", () => {
     expect(props.search).toHaveBeenLastCalledWith(roots, "keyword", false, false, "");
     fireEvent.click(screen.getByRole("combobox", { name: "Search scope" }));
     fireEvent.click(screen.getByRole("option", { name: "/code" }));
-    expect(screen.queryByTitle("topic.md:12:1")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { description: "topic.md:12:1" }),
+    ).not.toBeInTheDocument();
     await search();
     expect(props.search).toHaveBeenLastCalledWith([roots[1]], "keyword", false, false, "");
-    fireEvent.click(screen.getByTitle("topic.md:12:1"));
+    fireEvent.click(screen.getByRole("button", { description: "topic.md:12:1" }));
     expect(props.onOpen).toHaveBeenCalledExactlyOnceWith(match);
   });
 
@@ -97,7 +130,9 @@ describe("global workspace contents search dialog", () => {
     fireEvent.click(screen.getByRole("combobox", { name: "Search scope" }));
     fireEvent.click(screen.getByRole("option", { name: "/code" }));
     await act(async () => resolve(response));
-    expect(screen.queryByTitle("topic.md:12:1")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { description: "topic.md:12:1" }),
+    ).not.toBeInTheDocument();
     rerender(<WorkspaceSearchDialog {...props} workspaces={[roots[0]!]} />);
     expect(screen.getByRole("combobox")).toHaveTextContent("All open workspaces (1)");
     fireEvent.click(screen.getByRole("combobox"));
@@ -127,7 +162,8 @@ describe("global workspace contents search dialog", () => {
     fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
     expect(screen.getByRole("option", { name: "/code" })).toHaveFocus();
     fireEvent.keyDown(document.activeElement!, { key: "Enter" });
-    expect(scope).toHaveTextContent("/code");
+    expect(scope).toHaveTextContent(/^code$/);
+    expect(scope).toHaveAttribute("aria-description", "/code");
     expect(scope).toHaveFocus();
 
     fireEvent.keyDown(scope, { key: "ArrowUp" });
@@ -144,22 +180,26 @@ describe("global workspace contents search dialog", () => {
     );
     fireEvent.mouseDown(screen.getByRole("searchbox"));
     expect(screen.queryByRole("listbox")).toBeNull();
-    expect(scope).toHaveTextContent("/code");
+    expect(scope).toHaveTextContent(/^code$/);
   });
 
   it("traps focus across current controls and results while Escape respects composition", async () => {
     const { props } = mount();
-    const close = screen.getByRole("button", { name: "Close workspace search" });
-    close.focus();
-    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    const first = screen.getByRole("button", { name: "Recent searches" });
+    first.focus();
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
     expect(screen.getByRole("textbox", { name: /File name or path filter/ })).toHaveFocus();
     fireEvent.keyDown(document.activeElement!, { key: "Tab" });
-    expect(close).toHaveFocus();
+    expect(first).toHaveFocus();
+    fireEvent.click(first);
+    fireEvent.keyDown(first, { key: "Escape" });
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(props.onClose).not.toHaveBeenCalled();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "keyword" } });
     await search();
-    close.focus();
-    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
-    expect(screen.getByTitle("topic.md:12:1")).toHaveFocus();
+    first.focus();
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(screen.getByRole("button", { description: "topic.md:12:1" })).toHaveFocus();
     fireEvent.keyDown(document.activeElement!, { key: "Escape", isComposing: true });
     expect(props.onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
@@ -202,14 +242,22 @@ describe("global workspace contents search dialog", () => {
     const results = document.querySelector<HTMLElement>(".workspace-search__results")!;
     results.scrollTop = 137;
     fireEvent.scroll(results);
-    fireEvent.click(screen.getByTitle("topic.md:12:1"));
+    fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
+    fireEvent.click(trigger);
+    expect(
+      document.querySelector<HTMLElement>(".workspace-search__results")!.scrollTop,
+    ).toBe(137);
+    fireEvent.click(screen.getByRole("button", { description: "topic.md:12:1" }));
     expect(trigger).toHaveFocus();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(document.querySelector(".workspace-search-dialog-layer")).toBeNull();
     fireEvent.click(trigger);
     expect(screen.getByRole("searchbox")).toHaveValue("keyword");
     expect(searchWorkspaces).toHaveBeenCalledOnce();
-    expect(screen.getByTitle("topic.md:12:1")).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { description: "topic.md:12:1" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     expect(
       document.querySelector<HTMLElement>(".workspace-search__results")!.scrollTop,
     ).toBe(137);

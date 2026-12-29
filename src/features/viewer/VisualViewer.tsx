@@ -1,4 +1,7 @@
+import { ArrowLeftIcon, ArrowRightIcon, CloseIcon, PlusIcon } from "../../app/shell/icons";
+import { restoreDialogFocus } from "../../app/shell/dialogFocus";
 import {
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -10,6 +13,8 @@ import {
 
 import { useI18n } from "../../app/i18n";
 import { markdownImagePath, prepareMarkdownImageSource } from "../editor/imageSource";
+import { AppSettingsContext } from "../../app/settings/context";
+import { diagramForDisplay, flowchartPreview } from "../editor/diagramAppearance";
 import { renderMermaidSvg } from "../editor/mermaidRenderer";
 import type { PreviewVisual } from "./model";
 import { isAssetImageSource } from "../image-actions/imageActions";
@@ -38,8 +43,16 @@ interface VisualViewerProps {
 const MIN_SCALE = 0.12;
 const MAX_SCALE = 8;
 
-function clampScale(value: number): number {
-  return Math.max(MIN_SCALE, Math.min(MAX_SCALE, value));
+function diagramAxis(pos: number, extra: number) {
+  return extra > 0 ? Math.max(-extra - 24, Math.min(24, pos)) : -extra / 2;
+}
+
+function fittingScale(stage: HTMLElement, size: Size, padding: number) {
+  return Math.min(
+    Math.max(1, stage.clientWidth - padding * 2) / size.width,
+    Math.max(1, stage.clientHeight - padding * 2) / size.height,
+    MAX_SCALE,
+  );
 }
 
 function contentSize(element: HTMLElement): Size | null {
@@ -70,8 +83,22 @@ function contentSize(element: HTMLElement): Size | null {
   return null;
 }
 
-function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
-  const { t } = useI18n();
+interface GalleryControls {
+  index: number;
+  count: number;
+  move: (direction: number) => void;
+}
+function VisualViewerInstance({
+  visual,
+  onClose,
+  navigation,
+  rememberFocus,
+}: VisualViewerProps & {
+  navigation?: GalleryControls;
+  rememberFocus: (previous: HTMLElement) => void;
+}) {
+  const { t, locale } = useI18n();
+  const diagramStyle = use(AppSettingsContext)?.settings.diagramStyle ?? "engineering";
   const imageReference = visual.kind === "image" ? visual.reference : undefined;
   const documentPath = visual.kind === "image" ? visual.documentPath : undefined;
   const prepareLocalImage =
@@ -92,40 +119,44 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
   const [imageSource, setImageSource] = useState<string | null>(() =>
     visual.kind === "image" && !prepareLocalImage ? visual.source : null,
   );
+  const [stageWidth, setStageWidth] = useState(0);
   const [size, setSize] = useState<Size | null>(null);
   const [{ scale, offset }, setViewport] = useState<Viewport>({
     scale: 1,
     offset: { x: 0, y: 0 },
   });
+  const diagramWidth = visual.kind === "mermaid" && size ? size.width * scale : 0;
+  const overflow = diagramWidth - stageWidth;
+  const showPan = stageWidth > 0 && overflow > 0.5 && !error;
+  const position = Math.max(0, Math.min(1, (24 - offset.x) / Math.max(1, overflow + 48)));
+  const zh = locale === "zh-CN";
   const hasError = imageFailed || Boolean(error);
+  const focusX = visual.kind === "mermaid" ? visual.focusX : undefined;
+  const focusY = visual.kind === "mermaid" ? visual.focusY : undefined;
+  const padding = focusX === undefined ? 72 : 24;
 
   useLayoutEffect(() => {
-    const previousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (document.activeElement instanceof HTMLElement)
+      rememberFocus(document.activeElement);
     closeButtonRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
-    };
-  }, []);
+  }, [rememberFocus]);
 
-  const fitSize = useCallback((size: Size | null) => {
-    const stage = stageRef.current;
-    if (!stage || !size || stage.clientWidth <= 0 || stage.clientHeight <= 0) return;
-    const padding = 72;
-    const nextScale = clampScale(
-      Math.min(
-        (stage.clientWidth - padding * 2) / size.width,
-        (stage.clientHeight - padding * 2) / size.height,
-      ),
-    );
-    setViewport({
-      scale: nextScale,
-      offset: {
-        x: (stage.clientWidth - size.width * nextScale) / 2,
-        y: (stage.clientHeight - size.height * nextScale) / 2,
-      },
-    });
-  }, []);
+  const fitSize = useCallback(
+    (size: Size | null) => {
+      const stage = stageRef.current;
+      if (!stage || !size || stage.clientWidth <= 0 || stage.clientHeight <= 0) return;
+      const fit = fittingScale(stage, size, padding);
+      const nextScale = visual.kind === "mermaid" ? fit : Math.max(MIN_SCALE, fit);
+      setViewport({
+        scale: nextScale,
+        offset: {
+          x: (stage.clientWidth - size.width * nextScale) / 2,
+          y: (stage.clientHeight - size.height * nextScale) / 2,
+        },
+      });
+    },
+    [padding, visual.kind],
+  );
 
   const fit = useCallback(() => {
     autoFitRef.current = true;
@@ -140,8 +171,43 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
     if (previous?.width === nextSize.width && previous.height === nextSize.height) return;
     sizeRef.current = nextSize;
     setSize(nextSize);
-    if (autoFitRef.current) fitSize(nextSize);
-  }, [fitSize]);
+    const stage = stageRef.current;
+    if (stage && visual.kind === "mermaid") setStageWidth(stage.clientWidth);
+    if (
+      autoFitRef.current &&
+      focusX !== undefined &&
+      stage &&
+      stage.clientWidth > 0 &&
+      nextSize.width > stage.clientWidth - 48 &&
+      nextSize.width > nextSize.height * 2
+    ) {
+      // Fitting a panoramic graph into the viewer can actually shrink it.
+      // Start at natural scale, with fit still available via the toolbar or 0.
+      autoFitRef.current = false;
+      setViewport({
+        scale: 1,
+        offset: {
+          x: Math.min(
+            24,
+            Math.max(
+              stage.clientWidth - nextSize.width - 24,
+              stage.clientWidth / 2 - focusX * nextSize.width,
+            ),
+          ),
+          y:
+            nextSize.height <= stage.clientHeight - 48
+              ? (stage.clientHeight - nextSize.height) / 2
+              : Math.min(
+                  24,
+                  Math.max(
+                    stage.clientHeight - nextSize.height - 24,
+                    stage.clientHeight / 2 - (focusY ?? 0) * nextSize.height,
+                  ),
+                ),
+        },
+      });
+    } else if (autoFitRef.current) fitSize(nextSize);
+  }, [fitSize, focusX, focusY, visual.kind]);
 
   const actualSize = useCallback(() => {
     const stage = stageRef.current;
@@ -157,31 +223,76 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
     });
   }, []);
 
-  const zoomBy = useCallback((factor: number, pointer?: Point) => {
+  const zoomBy = useCallback(
+    (factor: number, pointer?: Point) => {
+      const stage = stageRef.current;
+      const size = sizeRef.current;
+      if (!stage || !size) return;
+      const minimum =
+        visual.kind === "mermaid"
+          ? Math.min(MIN_SCALE, fittingScale(stage, size, padding))
+          : MIN_SCALE;
+      autoFitRef.current = false;
+      const center = pointer ?? { x: stage.clientWidth / 2, y: stage.clientHeight / 2 };
+      const width = stage.clientWidth,
+        height = stage.clientHeight;
+      setViewport(({ scale, offset }) => {
+        const next = Math.min(MAX_SCALE, Math.max(minimum, scale * factor));
+        const ratio = next / scale;
+        const x = center.x - (center.x - offset.x) * ratio;
+        const y = center.y - (center.y - offset.y) * ratio;
+        return {
+          scale: next,
+          offset:
+            visual.kind === "mermaid"
+              ? {
+                  x: diagramAxis(x, size.width * next - width),
+                  y: diagramAxis(y, size.height * next - height),
+                }
+              : { x, y },
+        };
+      });
+    },
+    [padding, visual.kind],
+  );
+
+  const panDiagram = useCallback((dx: number, dy: number) => {
     const stage = stageRef.current;
-    if (!stage || !sizeRef.current) return;
-    autoFitRef.current = false;
-    const center = pointer ?? { x: stage.clientWidth / 2, y: stage.clientHeight / 2 };
-    setViewport(({ scale, offset }) => {
-      const next = clampScale(scale * factor);
-      const ratio = next / scale;
-      return {
-        scale: next,
-        offset: {
-          x: center.x - (center.x - offset.x) * ratio,
-          y: center.y - (center.y - offset.y) * ratio,
-        },
-      };
+    const size = sizeRef.current;
+    if (!stage || !size) return;
+    const width = stage.clientWidth;
+    const height = stage.clientHeight;
+    setViewport((current) => {
+      const { scale, offset } = current;
+      const x = diagramAxis(offset.x + dx, size.width * scale - width);
+      const y = diagramAxis(offset.y + dy, size.height * scale - height);
+      return x === offset.x && y === offset.y ? current : { scale, offset: { x, y } };
     });
   }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (document.querySelector(".editor-context-menu")) return;
+      if (
+        event.isComposing ||
+        event.keyCode === 229 ||
+        document.querySelector(".editor-context-menu")
+      )
+        return;
+      if (
+        navigation &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        (event.key === "ArrowRight" || event.key === "ArrowLeft")
+      ) {
+        event.preventDefault();
+        navigation.move(event.key === "ArrowRight" ? 1 : -1);
+        return;
+      }
       if (event.key === "Tab") {
         const buttons = Array.from(
-          actionsRef.current?.querySelectorAll<HTMLButtonElement>(
-            "button:not(:disabled)",
+          actionsRef.current?.querySelectorAll<HTMLElement>(
+            "button:enabled,input:enabled",
           ) ?? [],
         );
         if (!buttons.length) return;
@@ -205,6 +316,21 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
       }
       if (hasError || event.metaKey || event.ctrlKey || event.altKey || event.isComposing)
         return;
+      if (
+        event.target instanceof HTMLInputElement &&
+        event.target.type === "range" &&
+        event.key.startsWith("Arrow")
+      )
+        return;
+      if (visual.kind === "mermaid" && event.key.startsWith("Arrow")) {
+        event.preventDefault();
+        event.stopPropagation();
+        const dx = event.key === "ArrowLeft" ? 1 : event.key === "ArrowRight" ? -1 : 0;
+        const dy = event.key === "ArrowUp" ? 1 : event.key === "ArrowDown" ? -1 : 0;
+        const step = event.shiftKey ? 200 : 56;
+        panDiagram(dx * step, dy * step);
+        return;
+      }
       if (event.key === "0") fit();
       if (event.key === "1") actualSize();
       if (event.key === "+" || event.key === "=") zoomBy(1.18);
@@ -212,7 +338,7 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [actualSize, fit, hasError, onClose, zoomBy]);
+  }, [actualSize, fit, hasError, onClose, zoomBy, navigation, visual.kind, panDiagram]);
 
   useEffect(() => {
     if (!prepareLocalImage || imageReference === undefined || documentPath === undefined)
@@ -233,9 +359,9 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
   useEffect(() => {
     if (visual.kind !== "mermaid") return;
     let cancelled = false;
-    void renderMermaidSvg(visual.source)
+    void renderMermaidSvg(flowchartPreview(visual.source, diagramStyle))
       .then((nextSvg) => {
-        if (!cancelled) setSvg(nextSvg);
+        if (!cancelled) setSvg(diagramForDisplay(visual.source, nextSvg, diagramStyle));
       })
       .catch((caught: unknown) => {
         if (!cancelled) {
@@ -245,7 +371,7 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
     return () => {
       cancelled = true;
     };
-  }, [t, visual.kind, visual.source]);
+  }, [t, visual.kind, visual.source, diagramStyle]);
 
   useLayoutEffect(() => {
     if (svg) measureContent();
@@ -258,6 +384,22 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
     let height = stage.clientHeight;
     const onResize = () => {
       if (width === stage.clientWidth && height === stage.clientHeight) return;
+      if (visual.kind === "mermaid") {
+        const dx = (stage.clientWidth - width) / 2,
+          dy = (stage.clientHeight - height) / 2;
+        setStageWidth(stage.clientWidth);
+        const size = sizeRef.current;
+        const w = stage.clientWidth,
+          h = stage.clientHeight;
+        if (!autoFitRef.current && size)
+          setViewport(({ scale, offset }) => ({
+            scale,
+            offset: {
+              x: diagramAxis(offset.x + dx, size.width * scale - w),
+              y: diagramAxis(offset.y + dy, size.height * scale - h),
+            },
+          }));
+      }
       width = stage.clientWidth;
       height = stage.clientHeight;
       if (autoFitRef.current) fitSize(sizeRef.current);
@@ -270,18 +412,26 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
       observer?.disconnect();
       window.removeEventListener("resize", onResize);
     };
-  }, [fitSize]);
+  }, [fitSize, visual.kind]);
 
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
     const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
       event.stopPropagation();
       if (hasError) return;
-      const bounds = stage.getBoundingClientRect();
+      event.preventDefault();
       const unit =
         event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stage.clientHeight : 1;
+      if (
+        visual.kind === "mermaid" &&
+        !event.ctrlKey &&
+        (Math.abs(event.deltaX) > Math.abs(event.deltaY) || event.shiftKey)
+      ) {
+        panDiagram(-(event.deltaX || event.deltaY) * unit, 0);
+        return;
+      }
+      const bounds = stage.getBoundingClientRect();
       zoomBy(Math.exp(-event.deltaY * unit * 0.0015), {
         x: event.clientX - bounds.left,
         y: event.clientY - bounds.top,
@@ -291,7 +441,7 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
     // cannot stop the same gesture from scrolling/zooming the underlying page.
     stage.addEventListener("wheel", onWheel, { passive: false });
     return () => stage.removeEventListener("wheel", onWheel);
-  }, [hasError, zoomBy]);
+  }, [hasError, panDiagram, visual.kind, zoomBy]);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || event.ctrlKey || hasError) return;
@@ -309,7 +459,18 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
     if (!drag || drag.pointerId !== event.pointerId) return;
     const x = drag.origin.x + event.clientX - drag.start.x;
     const y = drag.origin.y + event.clientY - drag.start.y;
-    setViewport((value) => ({ ...value, offset: { x, y } }));
+    if (visual.kind === "mermaid" && size) {
+      const stage = event.currentTarget,
+        width = stage.clientWidth,
+        height = stage.clientHeight;
+      setViewport({
+        scale,
+        offset: {
+          x: diagramAxis(x, size.width * scale - width),
+          y: diagramAxis(y, size.height * scale - height),
+        },
+      });
+    } else setViewport((value) => ({ ...value, offset: { x, y } }));
   };
 
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -319,45 +480,134 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
   return (
     <div
       className="visual-viewer"
+      data-kind={visual.kind}
       role="dialog"
       aria-modal="true"
       aria-label={visual.title}
+      aria-description={hasError ? undefined : t("viewer.instructions")}
     >
       <header className="visual-viewer__toolbar">
         <div>
-          <strong>{visual.title}</strong>
+          <strong title={visual.title}>{visual.title}</strong>
           <span>{Math.round(scale * 100)}%</span>
         </div>
         <nav aria-label={t("viewer.actions")} ref={actionsRef}>
+          {showPan && (
+            <div className="visual-viewer__pan">
+              <button
+                type="button"
+                disabled={position <= 0}
+                aria-label={zh ? "向左平移" : "Pan left"}
+                title={zh ? "向左平移 (←)" : "Pan left (←)"}
+                onClick={() => panDiagram(stageWidth * 0.65, 0)}
+              >
+                <ArrowLeftIcon />
+              </button>
+              <input
+                type="range"
+                min="0"
+                max="1000"
+                aria-label={zh ? "图表横向位置" : "Horizontal diagram position"}
+                aria-valuetext={Math.round(position * 100) + "%"}
+                value={Math.round(position * 1000)}
+                style={
+                  {
+                    "--viewport-fraction": (100 * stageWidth) / (diagramWidth + 48) + "%",
+                  } as React.CSSProperties
+                }
+                onChange={(event) => {
+                  autoFitRef.current = false;
+                  const x =
+                    24 - ((overflow + 48) * event.currentTarget.valueAsNumber) / 1000;
+                  setViewport((current) => ({
+                    ...current,
+                    offset: { ...current.offset, x },
+                  }));
+                }}
+              />
+              <button
+                type="button"
+                disabled={position >= 1}
+                aria-label={zh ? "向右平移" : "Pan right"}
+                title={zh ? "向右平移 (→)" : "Pan right (→)"}
+                onClick={() => panDiagram(-stageWidth * 0.65, 0)}
+              >
+                <ArrowRightIcon />
+              </button>
+            </div>
+          )}
+          {navigation && (
+            <>
+              <button
+                type="button"
+                aria-label={locale === "zh-CN" ? "上一张" : "Previous image"}
+                disabled={navigation.index === 0}
+                onClick={() => navigation.move(-1)}
+              >
+                ‹
+              </button>
+              <span role="status">
+                {navigation.index + 1} / {navigation.count}
+              </span>
+              <button
+                type="button"
+                aria-label={locale === "zh-CN" ? "下一张" : "Next image"}
+                disabled={navigation.index === navigation.count - 1}
+                onClick={() => navigation.move(1)}
+              >
+                ›
+              </button>
+            </>
+          )}
           <button
             aria-label={t("viewer.zoomOut")}
+            title={t("viewer.zoomOut") + " (−)"}
             disabled={hasError}
             onClick={() => zoomBy(1 / 1.18)}
             type="button"
           >
-            −
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20">
+              <path
+                d="M3 10h14"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
           </button>
-          <button disabled={hasError} onClick={fit} type="button">
+          <button
+            disabled={hasError}
+            onClick={fit}
+            type="button"
+            title={t("viewer.fit") + " (0)"}
+          >
             {t("viewer.fit")}
           </button>
-          <button disabled={hasError} onClick={actualSize} type="button">
+          <button
+            disabled={hasError}
+            onClick={actualSize}
+            type="button"
+            title={t("viewer.actualSize") + " (1)"}
+          >
             {t("viewer.actualSize")}
           </button>
           <button
             aria-label={t("viewer.zoomIn")}
+            title={t("viewer.zoomIn") + " (+)"}
             disabled={hasError}
             onClick={() => zoomBy(1.18)}
             type="button"
           >
-            +
+            <PlusIcon />
           </button>
           <button
             aria-label={t("viewer.close")}
+            title={t("viewer.close") + " (Esc)"}
             onClick={onClose}
             ref={closeButtonRef}
             type="button"
           >
-            ×
+            <CloseIcon />
           </button>
         </nav>
       </header>
@@ -367,6 +617,8 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onLostPointerCapture={onPointerUp}
         ref={stageRef}
       >
         {imageFailed ? (
@@ -425,17 +677,45 @@ function VisualViewerInstance({ visual, onClose }: VisualViewerProps) {
           </div>
         )}
       </div>
-      <footer>{t("viewer.instructions")}</footer>
     </div>
   );
 }
 
 export function VisualViewer(props: VisualViewerProps) {
-  const { visual } = props;
+  const gallery = props.visual.kind === "image" ? props.visual.gallery : undefined;
+  const [position, setPosition] = useState({ gallery, index: gallery?.index ?? 0 });
+  const index = gallery === position.gallery ? position.index : (gallery?.index ?? 0);
+  const visual = gallery?.items[index] ?? props.visual;
+  const restore = useRef<HTMLElement | null>(null);
+  const rememberFocus = useCallback((previous: HTMLElement) => {
+    restore.current ??= previous;
+  }, []);
+  useLayoutEffect(() => {
+    const previous = restore.current;
+    return () => {
+      restoreDialogFocus(previous);
+    };
+  }, []);
   return (
     <VisualViewerInstance
-      {...props}
+      visual={visual}
+      onClose={props.onClose}
+      rememberFocus={rememberFocus}
+      navigation={
+        gallery
+          ? {
+              index,
+              count: gallery.items.length,
+              move: (direction) =>
+                setPosition({
+                  gallery,
+                  index: Math.min(gallery.items.length - 1, Math.max(0, index + direction)),
+                }),
+            }
+          : undefined
+      }
       key={JSON.stringify([
+        index,
         visual.kind,
         visual.source,
         visual.kind === "image" ? visual.documentPath : null,

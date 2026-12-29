@@ -5,7 +5,7 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  background: rgb(24 31 44 / 28%);
+  background: var(--scrim);
   backdrop-filter: blur(3px);
 }
 
@@ -17,14 +17,14 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid #bac4d3;
+  border: 0;
   border-radius: 14px;
-  background: #fdfdfc;
-  box-shadow: 0 24px 80px rgb(17 27 46 / 24%);
+  background: var(--paper-1);
+  box-shadow: var(--dialog-shadow);
 }
 
 .workspace-search--dialog {
-  color: #253044;
+  color: var(--ink-900);
   font-size: 14px;
 }
 
@@ -33,32 +33,36 @@
 }
 
 .workspace-search--dialog .workspace-search__header h2 {
-  color: #1f2b3e;
+  color: var(--ink-950);
   font-size: 20px;
   font-weight: 650;
 }
 
-.workspace-search--dialog .workspace-search__header button {
+.workspace-search--dialog .workspace-search__header > button,
+.workspace-search--dialog .workspace-search__header .workspace-search__recents > button {
   width: 32px;
   height: 32px;
   font-size: 25px;
 }
 
 .workspace-search--dialog .workspace-search__form {
-  padding: 8px 26px 18px;
-  border-bottom: 1px solid #e0e5ed;
+  padding: 8px 26px 14px;
+  max-height: 55%;
+  overflow: auto;
 }
 
-.workspace-search--dialog .workspace-search__query input {
-  min-height: 44px;
-  padding: 10px 12px;
-  font-size: 16px;
+.workspace-search--dialog .search-field {
+  height: 38px;
+}
+.workspace-search--dialog .search-field input {
+  font-size: 14px;
 }
 
-.workspace-search--dialog .workspace-search__query button {
-  min-width: 88px;
-  background: #435ac0;
-  border-color: #435ac0;
+.workspace-search--dialog .workspace-search__query > button {
+  min-width: 7.5em;
+  border-radius: var(--radius-md);
+  background: var(--action);
+  border-color: var(--action);
   color: #fff;
   font-size: 14px;
   font-weight: 600;
@@ -69,52 +73,48 @@
   gap: 12px 20px;
 }
 
-.workspace-search--dialog .workspace-search__description {
-  margin: 0 26px 6px;
-  color: #4b586d;
-  font-size: 13px;
-}
-
 .workspace-search--dialog .workspace-search__results {
   padding: 8px 20px 20px;
   overscroll-behavior: contain;
 }
 
 .workspace-search--dialog .workspace-search__summary {
-  margin: 10px 6px 16px;
-  color: #334157;
+  margin: 10px 6px 4px;
+  color: var(--ink-500);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .workspace-search--dialog .workspace-search__file {
-  margin-top: 14px;
-  padding: 12px 10px 8px;
-  border: 1px solid #dce3ed;
-  border-radius: 8px;
-  background: #fff;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 0;
+  padding: 8px 4px;
+  background: transparent;
 }
 
 .workspace-search--dialog .workspace-search__file h3 {
-  color: #243754;
-  font-size: 14px;
+  margin-left: 6px;
+  color: var(--ink-900);
+  font-size: 13px;
   line-height: 1.6;
 }
 
 .workspace-search--dialog .workspace-search__root {
-  color: #56647a;
+  color: var(--ink-600);
   font-size: 12px;
   line-height: 1.6;
 }
 
 .workspace-search--dialog .workspace-search__match {
   padding: 9px 6px;
-  gap: 12px;
+  gap: 1px 12px;
 }
 
 .workspace-search--dialog .workspace-search__match code {
   overflow: visible;
-  color: #27354b;
+  font-family: var(--font-ui);
+  color: var(--ink-900);
   font-size: 14px;
   line-height: 1.7;
   overflow-wrap: anywhere;
@@ -123,7 +123,7 @@
 
 .workspace-search--dialog .workspace-search__line {
   min-width: 28px;
-  color: #56647a;
+  color: var(--ink-600);
   font-size: 12px;
   line-height: 1.9;
 }
@@ -134,14 +134,30 @@
 }
 
 .workspace-search--dialog .workspace-search__hint {
-  color: #4b586d;
+  color: var(--ink-600);
   font-size: 14px;
 }
 
-.workspace-search--dialog .workspace-search__file mark {
-  padding: 1px 0;
-  background: #f6d777;
-  color: #3c2d0c;
+.workspace-search--dialog .workspace-search__control-label {
+  display: none;
+}
+.workspace-search--dialog .workspace-search__mode-toggles {
+  align-self: center;
+}
+.workspace-search__context {
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow: hidden;
+  color: var(--ink-500);
+  text-overflow: ellipsis;
+}
+.workspace-search__context:nth-child(odd) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.workspace-search__context:nth-child(even) {
+  font-family: var(--font-mono, monospace);
 }
 
 @media (max-width: 620px) {
@@ -156,10 +172,6 @@
   .workspace-search--dialog .workspace-search__form {
     padding-left: 16px;
     padding-right: 16px;
-  }
-  .workspace-search--dialog .workspace-search__description {
-    margin-right: 16px;
-    margin-left: 16px;
   }
   .workspace-search__scope-picker,
   .workspace-search__mode-toggles {

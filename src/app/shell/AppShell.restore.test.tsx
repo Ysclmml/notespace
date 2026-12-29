@@ -247,6 +247,7 @@ function exportHtml() {
 }
 
 function clearBrowsingStorage() {
+  localStorage.removeItem("notespace.layouts.v1");
   localStorage.removeItem(FAVORITES_STORAGE_KEY);
   localStorage.removeItem(SEARCH_HISTORY_STORAGE_KEY);
   localStorage.removeItem(SESSION_SNAPSHOT_STORAGE_KEY);
@@ -266,6 +267,7 @@ describe("AppShell startup browsing", () => {
     setup(adapter);
     const original = await screen.findByRole("textbox", { name: `Document body ${GAMMA}` });
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新建" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "从模板新建" }));
     fireEvent.click(screen.getByRole("button", { name: /工作周报 本周进展/ }));
     const template = documentTemplates("zh-CN").find((item) => item.id === "weekly")!;
@@ -314,6 +316,7 @@ describe("AppShell startup browsing", () => {
     fireEvent.change(original, { target: { value: draft } });
     expect(adapter.listDocumentTemplates).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新建" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "从模板新建" }));
     const dialog = screen.getByRole("dialog", { name: "从模板新建" });
     expect(within(dialog).getByRole("tab", { name: "内置模板" })).toHaveAttribute(
@@ -369,6 +372,7 @@ describe("AppShell startup browsing", () => {
   it("keeps built-in templates usable when the adapter has no custom-template methods", async () => {
     setup(new RestoreAdapter(), "empty");
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新建" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "从模板新建" }));
     const dialog = screen.getByRole("dialog", { name: "从模板新建" });
     fireEvent.click(within(dialog).getByRole("tab", { name: "自定义模板" }));
@@ -413,6 +417,7 @@ describe("AppShell startup browsing", () => {
     setup(adapter);
     const original = await screen.findByRole("textbox", { name: `Document body ${GAMMA}` });
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新建" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "从模板新建" }));
     const dialog = screen.getByRole("dialog", { name: "从模板新建" });
     fireEvent.click(within(dialog).getByRole("tab", { name: "自定义模板" }));
@@ -445,6 +450,7 @@ describe("AppShell startup browsing", () => {
     setup(new RestoreAdapter());
     const original = await screen.findByRole("textbox", { name: `Document body ${GAMMA}` });
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新建" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "从模板新建" }));
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(screen.getAllByRole("button", { name: /^关闭 .+\.md$/ })).toHaveLength(3);
@@ -460,6 +466,26 @@ describe("AppShell startup browsing", () => {
     expect(within(rail(2)).queryByLabelText("未保存")).not.toBeInTheDocument();
   });
 
+  it("lists open groups and reopens the last closed path from disk at its last reading position", async () => {
+    seedBrowsing();
+    const adapter = new RestoreAdapter();
+    setup(adapter);
+    await screen.findByRole("textbox", { name: "Document body " + GAMMA });
+    fireEvent.click(within(rail(2)).getByRole("button", { name: "已打开的标签页" }));
+    const list = screen.getByRole("listbox");
+    expect(within(list).getAllByRole("option")).toHaveLength(3);
+    const gamma = within(list).getByRole("option", { name: /gamma\.md/ });
+    expect(gamma).toHaveAttribute("aria-description", GAMMA);
+    expect(gamma).toHaveTextContent("分屏 2");
+    expect(gamma).not.toHaveAttribute("title");
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    fireEvent.click(within(rail(2)).getByRole("button", { name: "关闭 gamma.md" }));
+    adapter.contents.set(GAMMA, "# Updated on disk\n");
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true, shiftKey: true });
+    const reopened = await screen.findByRole("textbox", { name: "Document body " + GAMMA });
+    expect(reopened).toHaveValue("# Updated on disk\n");
+    expect(reopened).toHaveAttribute("data-scroll", "234");
+  });
   it("persists favorite paths independently of tabs and keeps missing favorites removable", async () => {
     seedBrowsing();
     const adapter = new RestoreAdapter();
@@ -547,7 +573,7 @@ describe("AppShell startup browsing", () => {
     expect(loadWorkspaceHistory().openWorkspaces).toEqual([]);
     expect(loadWorkspaceHistory().recentWorkspaces[0]?.path).toBe(ROOT);
     expect(loadFavorites()).toEqual([ALPHA]);
-    fireEvent.click(screen.getByRole("button", { name: "全文搜索" }));
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true, shiftKey: true });
     expect(
       within(screen.getByRole("dialog")).getByText(
         "先打开一个工作区，即可搜索其中的文档和代码。",
@@ -580,15 +606,102 @@ describe("AppShell startup browsing", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /^设置…/ }));
-    fireEvent.change(screen.getByRole("spinbutton", { name: "最近搜索数量" }), {
-      target: { value: "4" },
-    });
+    fireEvent.click(screen.getByRole("tab", { name: "搜索与历史" }));
+    const limit = screen.getByRole("spinbutton", { name: "最近搜索数量" });
+    for (const value of ["", "2", "20"]) {
+      fireEvent.change(limit, { target: { value } });
+      expect(JSON.parse(localStorage.getItem(SEARCH_HISTORY_STORAGE_KEY)!)).toHaveLength(
+        15,
+      );
+    }
+    fireEvent.keyDown(limit, { key: "Enter" });
+    fireEvent.change(limit, { target: { value: "1" } });
+    fireEvent.keyDown(limit, { key: "Escape" });
+    expect(limit).toHaveValue(20);
+    fireEvent.change(limit, { target: { value: "4" } });
+    fireEvent.blur(limit);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("删除 11 条");
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(limit).toHaveValue(20);
+    fireEvent.change(limit, { target: { value: "4" } });
+    fireEvent.keyDown(limit, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
     await waitFor(() =>
       expect(
         JSON.parse(localStorage.getItem(SEARCH_HISTORY_STORAGE_KEY) ?? "[]"),
       ).toHaveLength(4),
     );
     expect(screen.queryByRole("dialog", { name: "工作区全文搜索" })).toBeNull();
+  });
+
+  it("opens a saved layout from Quick open without persisting or replacing the draft", async () => {
+    seedBrowsing();
+    const adapter = new RestoreAdapter();
+    const matches = Element.prototype.matches;
+    const spy = vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      s,
+    ) {
+      return s === ":modal" ? false : matches.call(this, s);
+    });
+    try {
+      setup(adapter);
+      const editor = await screen.findByRole("textbox", { name: "Document body " + GAMMA });
+      fireEvent.change(editor, { target: { value: "draft shared with new group" } });
+      fireEvent.click(screen.getByRole("button", { name: /快速打开/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /常用分屏/ }));
+      const dialog = document.querySelector<HTMLDialogElement>(".layout-dialog")!;
+      if (!dialog.open) dialog.setAttribute("open", "");
+      fireEvent.change(within(dialog).getByRole("textbox"), {
+        target: { value: "测试资料" },
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: /保存当前分屏/ }));
+      const raw = localStorage.getItem("notespace.layouts.v1");
+      expect(raw).toContain("测试资料");
+      expect(raw).not.toContain("draft shared");
+      adapter.openDocument.mockClear();
+      fireEvent.click(within(dialog).getByRole("button", { name: "定位" }));
+      await waitFor(() => expect(document.querySelector(".layout-dialog")).toBeNull());
+      expect(adapter.openDocument).not.toHaveBeenCalled();
+      expect(screen.queryByRole("region", { name: "编辑分屏 3" })).toBeNull();
+      expect(within(panel(2)).getByRole("textbox")).toBe(editor);
+      fireEvent.click(screen.getByRole("button", { name: /快速打开/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /常用分屏/ }));
+      const second = document.querySelector<HTMLDialogElement>(".layout-dialog")!;
+      if (!second.open) second.setAttribute("open", "");
+      fireEvent.click(within(second).getByRole("button", { name: "追加 2 组" }));
+      await waitFor(() => expect(document.querySelector(".layout-dialog")).toBeNull());
+      expect(within(panel(2)).getByRole("textbox")).toBe(editor);
+      expect(within(panel(4)).getByRole("textbox")).toHaveValue(
+        "draft shared with new group",
+      );
+      expect(adapter.contents.get(GAMMA)).toBe("# Gamma on disk\n");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("combines only chosen notes including live edits while maintaining offline defaults", async () => {
+    seedBrowsing();
+    const adapter = new RestoreAdapter();
+    setup(adapter);
+    const editor = await screen.findByRole("textbox", { name: "Document body " + GAMMA });
+    fireEvent.change(editor, { target: { value: "# Unsaved title" } });
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "导出" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^HTML…/ }));
+    expect(screen.getByText(/合并其他/)).toBeVisible();
+    fireEvent.click(screen.getByRole("checkbox", { name: /alpha\.md/ }));
+    fireEvent.click(screen.getByRole("button", { name: "选择保存位置并导出" }));
+    await waitFor(() => expect(adapter.exportHtml).toHaveBeenCalledTimes(1));
+    const [, html, excluded, , remote] = adapter.exportHtml.mock.calls[0]!;
+    expect(html).toContain("Unsaved title");
+    expect(html).toContain("Alpha on disk");
+    expect(html).not.toContain("Beta on disk");
+    expect(excluded).toEqual(expect.arrayContaining([ALPHA, BETA, GAMMA]));
+    expect(remote).toBe(false);
+    expect(adapter.contents.get(GAMMA)).toBe("# Gamma on disk\n");
+    expect(editor).toHaveValue("# Unsaved title");
   });
 
   it("requires per-export opt-in for online images and cancellation starts no export", async () => {
@@ -599,7 +712,7 @@ describe("AppShell startup browsing", () => {
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "导出" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /^HTML…/ }));
-    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /下载并嵌入联网图片/ })).not.toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(adapter.exportHtml).not.toHaveBeenCalled();
     exportHtml();
@@ -608,10 +721,143 @@ describe("AppShell startup browsing", () => {
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "导出" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /^HTML…/ }));
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /下载并嵌入联网图片/ }));
     fireEvent.click(screen.getByRole("button", { name: "选择保存位置并导出" }));
     await waitFor(() => expect(adapter.exportHtml).toHaveBeenCalledTimes(2));
     expect(adapter.exportHtml.mock.calls[1]?.[4]).toBe(true);
+  });
+
+  it("finds a unique rename when the workspace promise resolves before the first render", async () => {
+    const snapshot = seedBrowsing();
+    const renamed = ROOT + "/renamed.md";
+    const identity = "abcd-11-23-45";
+    const revision = "v1-" + identity + "-ff-1";
+    saveSessionSnapshot({
+      ...snapshot,
+      groups: snapshot.groups.map((g) => ({
+        ...g,
+        tabs: g.tabs.map((tab) => (tab.path === BETA ? { ...tab, identity } : tab)),
+      })),
+    });
+    const adapter = new RestoreAdapter();
+    adapter.contents.delete(BETA);
+    adapter.contents.set(renamed, "moved chapter");
+    adapter.openDocument.mockImplementation(async (path) => {
+      const text = adapter.contents.get(path);
+      if (text === undefined) throw new Error("missing");
+      return {
+        ...editable(path, text),
+        diskRevision: path === renamed ? revision : undefined,
+      };
+    });
+    Object.assign(adapter, {
+      inspectDocuments: async (paths: readonly string[]) =>
+        paths.map((path) => ({
+          path,
+          status: path === BETA ? "missing" : "present",
+          revision: path === renamed ? revision : undefined,
+        })),
+    });
+    setup(adapter);
+    expect(
+      await screen.findByRole("textbox", { name: "Document body " + renamed }),
+    ).toHaveAttribute("data-scroll", "123");
+    expect(
+      screen.queryByRole("complementary", { name: "部分浏览位置未能恢复" }),
+    ).toBeNull();
+    fireEvent(window, new Event("pagehide"));
+    expect(loadSessionSnapshot()?.groups[0]?.tabs[1]?.path).toBe(renamed);
+  });
+
+  it("relocates an entire missing workspace while preserving groups and individual views", async () => {
+    seedBrowsing();
+    const adapter = new RestoreAdapter();
+    const root = "/new-root";
+    for (const path of [ALPHA, BETA, GAMMA]) {
+      const next = path.replace(ROOT, root);
+      adapter.contents.set(next, "disk " + next);
+      adapter.contents.delete(path);
+    }
+    adapter.pickWorkspace.mockResolvedValue({ path: root, name: "new-root" });
+    adapter.listWorkspace.mockRejectedValueOnce(new Error("moved"));
+    setup(adapter);
+    const notice = await screen.findByRole("complementary", {
+      name: "部分浏览位置未能恢复",
+    });
+    fireEvent.click(within(notice).getByText("查看详情与处理"));
+    fireEvent.click(await within(notice).findByRole("button", { name: "迁移工作区…" }));
+    const right = await screen.findByRole("textbox", {
+      name: "Document body /new-root/gamma.md",
+    });
+    expect(right).toHaveAttribute("data-scroll", "234");
+    expect(right).toHaveValue("disk /new-root/gamma.md");
+    expect(
+      within(panel(1)).getByRole("textbox", { name: "Document body /new-root/beta.md" }),
+    ).toHaveAttribute("data-scroll", "123");
+    expect(within(rail(1)).getByTitle("/new-root/alpha.md")).toBeInTheDocument();
+    await waitFor(() => expect(loadSessionSnapshot()?.workspacePaths).toEqual([root]));
+    expect(loadSessionSnapshot()?.groups[0]?.tabs.map((t) => t.path)).toEqual([
+      "/new-root/alpha.md",
+      "/new-root/beta.md",
+    ]);
+    expect(notice).not.toBeInTheDocument();
+  });
+
+  it("keeps skipped metadata until a file is located, preserving other tabs and dirty text", async () => {
+    seedBrowsing();
+    const adapter = new RestoreAdapter();
+    adapter.contents.delete(BETA);
+    const first = setup(adapter);
+    const notice = await screen.findByRole("complementary", {
+      name: "部分浏览位置未能恢复",
+    });
+    await screen.findByRole("textbox", { name: "Document body " + GAMMA });
+    fireEvent(window, new Event("pagehide"));
+    expect(loadSessionSnapshot()?.groups[0]?.tabs[1]?.view.sourceScrollTop).toBe(123);
+    first.unmount();
+    expect(notice).not.toBeInTheDocument();
+    setup(adapter);
+    const again = await screen.findByRole("complementary", {
+      name: "部分浏览位置未能恢复",
+    });
+    const other = screen.getByRole("textbox", { name: "Document body " + GAMMA });
+    fireEvent.change(other, { target: { value: "unrelated private edit" } });
+    fireEvent.click(within(again).getByText("查看详情与处理"));
+    fireEvent.click(await within(again).findByRole("button", { name: "重新定位文件…" }));
+    const restored = await screen.findByRole("textbox", {
+      name: "Document body " + PICKED,
+    });
+    expect(restored).toHaveAttribute("data-scroll", "123");
+    expect(restored).toHaveValue("# Explicitly opened file\n");
+    expect(other).toHaveValue("unrelated private edit");
+    fireEvent(window, new Event("pagehide"));
+    expect(loadSessionSnapshot()?.groups[0]?.tabs.map((t) => t.path)).toEqual([
+      ALPHA,
+      PICKED,
+    ]);
+    expect(window.localStorage.getItem(SESSION_SNAPSHOT_STORAGE_KEY)).not.toContain(
+      "private edit",
+    );
+  });
+
+  it("ignores a delayed manual relocation after another edit", async () => {
+    seedBrowsing();
+    const adapter = new RestoreAdapter();
+    adapter.contents.delete(BETA);
+    adapter.delayed.add(PICKED);
+    setup(adapter);
+    const notice = await screen.findByRole("complementary", {
+      name: "部分浏览位置未能恢复",
+    });
+    fireEvent.click(within(notice).getByText("查看详情与处理"));
+    fireEvent.click(await within(notice).findByRole("button", { name: "重新定位文件…" }));
+    await waitFor(() => expect(adapter.pending.has(PICKED)).toBe(true));
+    const other = screen.getByRole("textbox", { name: "Document body " + GAMMA });
+    fireEvent.change(other, { target: { value: "newer edit" } });
+    await act(async () => adapter.pending.get(PICKED)!());
+    expect(screen.queryByTitle(PICKED)).toBeNull();
+    expect(other).toHaveValue("newer edit");
+    expect(notice).toBeInTheDocument();
   });
 
   it("exposes unavailable roots and files, retries them, and forgets only recent records", async () => {
@@ -649,7 +895,7 @@ describe("AppShell startup browsing", () => {
     expect(loadWorkspaceHistory().recentWorkspaces[0]?.path).toBe(ROOT);
   });
 
-  it("opens global content search from the toolbar with all open roots and only Files/Outline in the sidebar", async () => {
+  it("opens global content search from the toolbar with all open roots and docks it without losing the query", async () => {
     const snapshot = seedBrowsing();
     const otherRoot = "/second-search-fixtures";
     const closedRoot = "/closed-search-fixtures";
@@ -679,13 +925,19 @@ describe("AppShell startup browsing", () => {
     expect(sidebarTabs.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "文件",
       "大纲",
+      "书签",
+      "搜索",
     ]);
     expect(screen.getByRole("button", { name: /快速打开/ })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "全文搜索" }));
+    fireEvent.click(sidebarTabs.getByRole("tab", { name: "搜索" }));
+    fireEvent.click(screen.getByRole("button", { name: "放大" }));
     const dialog = screen.getByRole("dialog");
     const scope = within(dialog).getByRole("combobox", { name: "搜索范围" });
     expect(scope).toHaveTextContent("全部已打开的工作区 (2)");
-    expect(within(dialog).getByText(/磁盘正文，不包含未保存的修改/)).toBeVisible();
+    expect(within(dialog).getByRole("searchbox")).toHaveAttribute(
+      "title",
+      "仅搜索已保存的内容",
+    );
     expect(within(dialog).queryByText(/按文件名查找.*快速打开/)).toBeNull();
     const input = within(dialog).getByRole("searchbox");
     fireEvent.change(input, { target: { value: "查找" } });
@@ -704,6 +956,10 @@ describe("AppShell startup browsing", () => {
     );
     fireEvent.click(scope);
     expect(within(dialog).queryByRole("option", { name: /Closed fixtures/ })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "在侧栏查看" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("searchbox", { name: "搜索文件内容" })).toHaveValue("查找");
+    expect(adapter.searchWorkspaces).toHaveBeenCalledTimes(1);
   });
 
   it("searches disk in the global dialog and opens a result in the focused split without replacing a kept page", async () => {
@@ -743,14 +999,13 @@ describe("AppShell startup browsing", () => {
     expect(search).not.toBeInTheDocument();
     expect(document.querySelector(".workspace-search-dialog-layer")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "全文搜索" }));
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true, shiftKey: true });
     const reopenedSearch = await screen.findByRole("search");
     expect(within(reopenedSearch).getByRole("searchbox")).toHaveValue("查找");
     expect(adapter.searchWorkspaces).toHaveBeenCalledOnce();
-    expect(within(reopenedSearch).getByTitle("alpha.md:2:3")).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
+    expect(
+      within(reopenedSearch).getByRole("button", { description: "alpha.md:2:3" }),
+    ).toHaveAttribute("aria-current", "true");
     expect(
       reopenedSearch.querySelector<HTMLElement>(".workspace-search__results")!.scrollTop,
     ).toBe(96);
@@ -866,6 +1121,36 @@ describe("AppShell startup browsing", () => {
     },
   );
 
+  it("relocates a disk search hit against a newer open draft without replacing the draft", async () => {
+    seedBrowsing();
+    const adapter = new RestoreAdapter();
+    adapter.contents.set(ALPHA, "# Alpha\n中文查找内容\n");
+    setup(adapter);
+    await screen.findByRole("textbox", { name: `Document body ${GAMMA}` });
+    fireEvent.click(within(rail(1)).getByTitle(ALPHA));
+    const alpha = await screen.findByRole("textbox", { name: `Document body ${ALPHA}` });
+    const draft = "新增段落\n# Alpha\n中文查找内容\n";
+    fireEvent.change(alpha, { target: { value: draft } });
+    fireEvent.click(await searchForFixture());
+    await waitFor(() =>
+      expect(
+        document.querySelector(`[data-reveal="${draft.indexOf("查找")}"]`),
+      ).toHaveValue(draft),
+    );
+    expect(adapter.contents.get(ALPHA)).toBe("# Alpha\n中文查找内容\n");
+  });
+
+  it("does not navigate to an ambiguous stale search hit", async () => {
+    seedBrowsing();
+    const adapter = new RestoreAdapter();
+    adapter.contents.set(ALPHA, "# Alpha\n查找\n查找\n");
+    setup(adapter);
+    const gamma = await screen.findByRole("textbox", { name: `Document body ${GAMMA}` });
+    fireEvent.click(await searchForFixture());
+    expect(await screen.findByText(/无法确认原匹配位置/)).toBeVisible();
+    expect(gamma).toBeInTheDocument();
+  });
+
   it("goes back once from a search result to the source page and keeps its reading position", async () => {
     seedBrowsing();
     const adapter = new RestoreAdapter();
@@ -944,6 +1229,8 @@ describe("AppShell startup browsing", () => {
     expect(
       screen.queryByRole("complementary", { name: "部分浏览位置未能恢复" }),
     ).not.toBeInTheDocument();
+    fireEvent(window, new Event("pagehide"));
+    expect(loadSessionSnapshot()?.groups[0]?.tabs[0]?.path).toBe(ALPHA);
   });
 
   it("ignores late failed session restoration after an explicit new document", async () => {
@@ -1008,11 +1295,39 @@ describe("AppShell startup browsing", () => {
     expect(secondAdapter.openDocument.mock.calls).toEqual([[ALPHA], [BETA], [GAMMA]]);
   });
 
+  it("separates recent files under the active root from similarly named folders", async () => {
+    seedBrowsing();
+    const history = loadWorkspaceHistory();
+    const other = ROOT + "-archive/alpha.md";
+    saveWorkspaceHistory({
+      ...history,
+      recentFiles: [
+        { path: other, name: "alpha.md", lastOpenedAt: 2 },
+        ...history.recentFiles,
+      ],
+    });
+    const adapter = new RestoreAdapter();
+    setup(adapter);
+    const editor = await screen.findByRole("textbox", { name: "Document body " + GAMMA });
+    fireEvent.click(screen.getByRole("button", { name: "切换工作区" }));
+    const local = screen.getByRole("group", { name: "当前工作区 · 最近文件" });
+    const path = (group: HTMLElement) =>
+      within(group)
+        .getAllByRole("menuitem")
+        .map((el) => el.getAttribute("aria-description"));
+    expect(path(local)).toContain(ALPHA);
+    expect(path(local)).not.toContain(other);
+    const external = screen.getByRole("group", { name: "其他最近文件" });
+    expect(path(external)).toContain(other);
+    expect(adapter.openDocument).not.toHaveBeenCalledWith(other);
+    expect(editor).toBeVisible();
+  });
+
   it("starts empty without reading saved files or workspaces and keeps recent paths available", async () => {
     seedBrowsing();
     const adapter = new RestoreAdapter();
     setup(adapter, "empty");
-    await screen.findByRole("heading", { name: "把本地文档，当作可以编辑的浏览器。" });
+    await screen.findByRole("heading", { name: "笔记空间" });
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(adapter.openDocument).not.toHaveBeenCalled();
     expect(adapter.listWorkspace).not.toHaveBeenCalled();

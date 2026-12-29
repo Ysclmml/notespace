@@ -15,6 +15,54 @@ beforeAll(() => installImmediateIntersectionObserverStub());
 afterEach(cleanup);
 
 describe("Markdown workspace search reveal", () => {
+  it("locates an image-only paragraph without editing it or selecting the heading", async () => {
+    const value = "# Heading\n\nIntro\n\n![图](img/photo.png)\n\nAfter\n";
+    const views = new Set<VisualView>();
+    const update = VisualView.prototype.updateState;
+    vi.spyOn(VisualView.prototype, "updateState").mockImplementation(function (
+      this: VisualView,
+      state,
+    ) {
+      update.call(this, state);
+      views.add(this);
+    });
+    const consumed = vi.fn();
+    const onChange = vi.fn();
+    const surface = (reveal?: EditorRevealRequest) => (
+      <MarkdownEditor
+        documentId="/fixture/note.md"
+        mode="normal"
+        autofocus={false}
+        value={value}
+        onChange={onChange}
+        onRevealConsumed={consumed}
+        reveal={reveal}
+      />
+    );
+    const { container, rerender } = render(surface());
+    const view = await waitFor(() => {
+      const editor = [...views].find(
+        (v) => v.dom === container.querySelector(".ProseMirror"),
+      );
+      expect(editor).toBeDefined();
+      return editor!;
+    });
+    const position = value.indexOf("img/photo.png");
+    expect(view.state.selection.$from.parent.type.name).toBe("heading");
+    rerender(
+      surface({
+        requestId: 3,
+        imageSource: "img/photo.png",
+        position,
+        semanticPosition: semanticPositionFromMarkdown(value, position),
+      }),
+    );
+    await waitFor(() => expect(consumed).toHaveBeenCalledWith(3));
+    expect(view.state.selection.empty).toBe(true);
+    expect(view.state.selection.$from.nodeAfter?.type.name).toBe("image");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])(
     "maps a source match past Markdown syntax without stealing another split's focus (request focus=%s)",
     async (focus) => {

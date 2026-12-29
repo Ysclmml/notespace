@@ -1,15 +1,37 @@
+import { restoreDialogFocus } from "../../app/shell/dialogFocus";
+import { SearchIcon, CloseIcon } from "../../app/shell/icons";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAppSettings } from "../../app/settings";
 import { FORMATTING_ACTIONS, formatShortcut } from "../shortcuts/shortcuts";
 import { getFormattingActionLabel } from "../shortcuts/labels";
 import { helpSections } from "./helpContent";
+import { tableShortcuts } from "./tableShortcuts";
 import "./HelpDialog.css";
 
-export function HelpDialog({ onClose }: { readonly onClose: () => void }) {
+export function HelpDialog({
+  onClose,
+  initialTopic = "start",
+}: {
+  readonly onClose: () => void;
+  readonly initialTopic?: "start" | "shortcuts";
+}) {
   const { settings } = useAppSettings();
   const zh = settings.locale === "zh-CN";
   const sections = helpSections(settings.locale);
-  const [selected, setSelected] = useState("start");
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLocaleLowerCase();
+  const matches = term
+    ? sections.flatMap((topic) =>
+        topic.items
+          .filter((item) =>
+            [topic.title, item.title, item.text].some((s) =>
+              s.toLocaleLowerCase().includes(term),
+            ),
+          )
+          .map((item) => ({ ...item, topic: topic.title })),
+      )
+    : [];
+  const [selected, setSelected] = useState<string>(initialTopic);
   const panelRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -19,17 +41,22 @@ export function HelpDialog({ onClose }: { readonly onClose: () => void }) {
   useEffect(() => {
     const previous =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    panelRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    panelRef.current
+      ?.querySelector<HTMLButtonElement>("button")
+      ?.focus({ preventScroll: true });
     const keyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        closeRef.current();
+        if (event.target instanceof HTMLInputElement && event.target.value) {
+          setQuery("");
+          if (contentRef.current) contentRef.current.scrollTop = 0;
+        } else closeRef.current();
       }
       if (event.key !== "Tab") return;
       const fields = panelRef.current?.querySelectorAll<HTMLElement>(
-        "button, [tabindex='0']",
+        "button, input, [tabindex='0']",
       );
       const first = fields?.[0],
         last = fields?.[fields.length - 1];
@@ -45,7 +72,7 @@ export function HelpDialog({ onClose }: { readonly onClose: () => void }) {
     window.addEventListener("keydown", keyDown, true);
     return () => {
       window.removeEventListener("keydown", keyDown, true);
-      if (previous?.isConnected) previous.focus({ preventScroll: true });
+      restoreDialogFocus(previous);
     };
   }, []);
   const section = sections.find((item) => item.id === selected);
@@ -58,7 +85,7 @@ export function HelpDialog({ onClose }: { readonly onClose: () => void }) {
     >
       <section
         ref={panelRef}
-        className="help-dialog"
+        className="dialog-surface help-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={zh ? "使用帮助" : "User guide"}
@@ -71,15 +98,29 @@ export function HelpDialog({ onClose }: { readonly onClose: () => void }) {
             </p>
           </div>
           <button
+            className="dialog-close"
             type="button"
             onClick={onClose}
             aria-label={zh ? "关闭使用帮助" : "Close user guide"}
           >
-            ×
+            <CloseIcon />
           </button>
         </header>
         <div className="help-dialog__layout">
           <nav aria-label={zh ? "帮助主题" : "Help topics"}>
+            <div className="search-field">
+              <SearchIcon width="16" height="16" />
+              <input
+                type="search"
+                aria-label={zh ? "搜索帮助" : "Search guide"}
+                placeholder={zh ? "搜索帮助" : "Search guide"}
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.currentTarget.value);
+                  if (contentRef.current) contentRef.current.scrollTop = 0;
+                }}
+              />
+            </div>
             {[
               ...sections.map(({ id, title }) => ({ id, title })),
               { id: "shortcuts", title: zh ? "快捷键速查" : "Shortcut reference" },
@@ -87,8 +128,9 @@ export function HelpDialog({ onClose }: { readonly onClose: () => void }) {
               <button
                 type="button"
                 key={item.id}
-                aria-current={selected === item.id ? "page" : undefined}
+                aria-current={!term && selected === item.id ? "page" : undefined}
                 onClick={() => {
+                  setQuery("");
                   setSelected(item.id);
                   if (contentRef.current) contentRef.current.scrollTop = 0;
                 }}
@@ -98,7 +140,24 @@ export function HelpDialog({ onClose }: { readonly onClose: () => void }) {
             ))}
           </nav>
           <div className="help-dialog__content" ref={contentRef} tabIndex={0}>
-            {section ? (
+            {term ? (
+              <>
+                <h3 aria-live="polite">
+                  {zh ? "搜索结果" : "Results"} · {matches.length}
+                </h3>
+                {!matches.length && (
+                  <p>{zh ? "没有匹配的帮助条目" : "No matching topics"}</p>
+                )}
+                {matches.map((item) => (
+                  <section key={item.topic + item.title}>
+                    <h4>
+                      {item.topic} · {item.title}
+                    </h4>
+                    <p>{item.text}</p>
+                  </section>
+                ))}
+              </>
+            ) : section ? (
               <>
                 <h3>{section.title}</h3>
                 <p className="help-dialog__intro">{section.intro}</p>
@@ -133,6 +192,24 @@ export function HelpDialog({ onClose }: { readonly onClose: () => void }) {
                       </dd>
                     </div>
                   ))}
+                </dl>
+                <h4>
+                  {zh ? "表格预览 · 聚焦表头后" : "Table preview · With a header focused"}
+                </h4>
+                <dl className="help-dialog__shortcuts">
+                  {tableShortcuts(zh).map(([action, keys]) => (
+                    <div key={action}>
+                      <dt>{action}</dt>
+                      <dd>
+                        {keys.map((key) => (
+                          <kbd key={key}>{key}</kbd>
+                        ))}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <h4>{zh ? "正文格式" : "Formatting"}</h4>
+                <dl className="help-dialog__shortcuts">
                   {FORMATTING_ACTIONS.map((action) => (
                     <div key={action}>
                       <dt>{getFormattingActionLabel(action, settings.locale)}</dt>

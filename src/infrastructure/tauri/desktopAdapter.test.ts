@@ -433,10 +433,20 @@ describe("Tauri desktop adapter", () => {
     await adapter.listWorkspace("/workspace");
     await adapter.listWorkspace("/workspace", true);
     await adapter.listWorkspace("/another", false);
+    await adapter.listWorkspace("/workspace", false, true);
+    await adapter.openWorkspaceAttachment("/workspace", "/workspace/notes.pdf");
     expect(invokeMock.mock.calls).toEqual([
       ["list_workspace", { rootPath: "/workspace", showHidden: false }],
       ["list_workspace", { rootPath: "/workspace", showHidden: true }],
       ["list_workspace", { rootPath: "/another", showHidden: false }],
+      [
+        "list_workspace",
+        { rootPath: "/workspace", showHidden: false, includeAttachments: true },
+      ],
+      [
+        "open_workspace_attachment",
+        { workspaceRoot: "/workspace", path: "/workspace/notes.pdf" },
+      ],
     ]);
   });
 

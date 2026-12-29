@@ -1,6 +1,20 @@
+import { UnusedImages } from "../../features/image-actions/UnusedImages";
 import {
-  lazy,
-  Suspense,
+  NoteImages,
+  type ImageInventoryRequest,
+} from "../../features/image-actions/NoteImages";
+import { updateImages } from "../../features/image-actions/imageInventory";
+import { VersionDialog } from "../../features/local-history/VersionDialog";
+import { rememberPrevious } from "../../features/local-history/versions";
+import {
+  ImageCollection,
+  type ImageChoice,
+} from "../../features/image-actions/ImageCollection";
+import { appendExcerpt } from "../../features/reading-marks/appendExcerpt";
+import { searchDrafts } from "../../features/workspace-search/draftSearch";
+import { restoreDialogFocus } from "./dialogFocus";
+import { isActiveEditorSurface } from "../../features/editor/editorSurface";
+import {
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -13,7 +27,23 @@ import {
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import {
+  loadMarks,
+  saveMarks,
+  MAX_MARKS,
+  sectionMarks,
+  sameMark,
+  excerpt,
+  collectExcerpts,
+  sourceLink,
+  type ReadingMark,
+} from "../../features/reading-marks/marks";
+import { MarksPanel } from "../../features/reading-marks/MarksPanel";
+import { relativeLink } from "../../features/workspace/linkPaths";
+import { visibleHeadingIndex } from "../../features/workspace/outlineFollow";
+import { selectedText } from "../../features/reading-marks/visualHighlights";
 import { useI18n } from "../i18n";
+import { copyPlainText } from "../../features/editor/copyFeedback";
 import { useAppSettings } from "../settings";
 import { APP_VERSION } from "../version";
 import {
@@ -53,8 +83,17 @@ import {
   type Tab,
 } from "../state";
 import type { LinkDisposition } from "../../features/editor/linkTarget";
-import type { EditorRevealRequest } from "../../features/editor/MarkdownEditor";
+import type {
+  EditorRevealRequest,
+  MarkdownEditorProps,
+} from "../../features/editor/MarkdownEditor";
+import { normalizedSource, TabHistoryCache } from "../../features/editor/tabHistory";
+import { VisualDocumentCache } from "../../features/editor/visualDocumentCache";
 import { semanticPositionFromMarkdown } from "../../features/editor/semanticPosition";
+import {
+  markCopiedLinks,
+  writeClipboardSelection,
+} from "../../features/editor/copiedLinks";
 import type {
   ClipboardImagePasteKind,
   EditorImageInsertRequest,
@@ -81,10 +120,13 @@ import {
   RestoreNotice,
   type RestoreNoticeEntry,
 } from "../../features/session-restore/RestoreNotice";
+import { WorkspaceSearchPanel } from "../../features/workspace-search/WorkspaceSearchPanel";
 import { WorkspaceSearchDialog } from "../../features/workspace-search/WorkspaceSearchDialog";
 import { trimSearchHistory } from "../../features/workspace-search/searchHistory";
+import { resolveSearchHit } from "../../features/workspace-search/resolveSearchHit";
 import {
   createWorkspaceSearchViewState,
+  type WorkspaceSearchMatch,
   type WorkspaceSearchRoot,
 } from "../../features/workspace-search/types";
 import { CodeFilePreview } from "../../features/code-preview/CodeFilePreview";
@@ -112,12 +154,16 @@ import { imageReferenceFromLink } from "../../features/navigation/imageReference
 import { resolveWorkspaceLink } from "../../features/navigation/resolveWorkspaceLink";
 import { sourcePositionAtLine } from "../../features/navigation/sourcePositionAtLine";
 import { SettingsDialog } from "../../features/settings";
+import { NoteName } from "../../features/workspace/NoteName";
+import { ambiguousNoteNames } from "../../features/workspace/workspaceFileName";
+import { NotebookShelf } from "../../features/workspace/NotebookShelf";
 import { FavoritesPanel } from "../../features/favorites/FavoritesPanel";
 import {
   favoriteLabels,
   isFavorite,
   loadFavorites,
   MAX_FAVORITES,
+  normalizeFavorites,
   relocateFavorite,
   saveFavorites,
   toggleFavorite,
@@ -131,21 +177,61 @@ import {
   matchesShortcut,
 } from "../../features/shortcuts/shortcuts";
 import { ExportDialog, type ExportFormat } from "../../features/export/ExportDialog";
-import { ExportMenu } from "../../features/export/ExportMenu";
+import { MoreActions, type MenuAction } from "./MoreActions";
 import { exportErrorMessage } from "../../features/export/exportErrorMessage";
 import { WorkspaceImageSettingsDialog } from "../../features/settings/WorkspaceImageSettingsDialog";
 import {
   buildSessionSnapshot,
+  MAX_SESSION_GROUPS,
+  MAX_SESSION_TABS,
   loadSessionSnapshot,
   saveSessionSnapshot,
   reopenSessionSnapshot,
+  restoredState,
 } from "../../features/session-restore";
+import { LayoutDialog } from "../../features/session-restore/LayoutDialog";
+import { findOpenLayout, moveLayouts } from "../../features/session-restore/layouts";
+import { mappedWorkspaceFiles } from "../../features/session-restore/relocation";
+import { retainMissing } from "../../features/session-restore/mergeRecovery";
 import { VisualViewer } from "../../features/viewer/VisualViewer";
 import type { PreviewVisual } from "../../features/viewer/model";
-import { Outline } from "../../features/workspace/Outline";
-import { WorkspaceTree } from "../../features/workspace/WorkspaceTree";
+import { checkLinks } from "../../features/workspace/checkLinks";
+import { Backlinks } from "../../features/workspace/Backlinks";
+import { Outline, type OutlineView } from "../../features/workspace/Outline";
+import {
+  quickCandidates,
+  parentCaptions,
+  type ClosedFile,
+} from "../../features/workspace/quickCandidates";
+import { QuickOpen, type QuickOpenCandidate } from "../../features/workspace/QuickOpen";
+import {
+  pathAfterRename,
+  renamedHistory,
+  renamedNodes,
+  siblingPath,
+} from "../../features/workspace/renameEntry";
+import { WorkspaceTree, type TreeViewState } from "../../features/workspace/WorkspaceTree";
+import {
+  RenameLinksDialog,
+  type RenamePrompt,
+} from "../../features/workspace/RenameLinksDialog";
+import {
+  findBacklinks,
+  planReferences,
+  updateReferences,
+  type ReferenceFile,
+} from "../../features/workspace/renameReferences";
+import {
+  comparablePath,
+  owningRoot,
+  pathIsAtOrBelow,
+  containingFolder,
+  revealLocationKey,
+} from "../../features/workspace/workspaceLocation";
 import {
   activateRememberedWorkspace,
+  defaultCover,
+  setWorkspaceAppearance,
   emptyWorkspaceHistory,
   forgetOpenWorkspace,
   loadWorkspaceHistory,
@@ -153,6 +239,9 @@ import {
   rememberWorkspace,
   saveWorkspaceHistory,
   getWorkspaceShowHidden,
+  getWorkspaceTreeMode,
+  setWorkspaceTreeMode,
+  type TreeMode,
   setWorkspaceShowHidden,
   getWorkspaceImageDirectory,
   setWorkspaceImageDirectory,
@@ -165,6 +254,7 @@ import {
 import {
   createDesktopAdapter,
   type DesktopAdapter,
+  type EditableDocumentResult,
   type LanShareStatus,
   type LocalFilePreview,
   type WorkspaceNode,
@@ -173,19 +263,33 @@ import {
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  BookmarkIcon,
+  CloseIcon,
   FolderIcon,
+  ModeIcon,
+  MenuIcon,
   MoreIcon,
   OutlineIcon,
   PanelLeftIcon,
+  PlusIcon,
+  QuickOpenIcon,
   SearchIcon,
+  StarIcon,
   WorkspaceMark,
 } from "./icons";
+import { WorkspaceBadge, WorkspaceStyle } from "../../features/workspace/WorkspaceStyle";
+import { FileGlyph } from "../../features/workspace/FileGlyph";
+import { installControlHints } from "./controlHints";
 import "./AppShell.css";
 
-type SidebarMode = "files" | "outline";
+type SidebarMode = "files" | "outline" | "search" | "marks";
 
 function hasImageReferenceDialog(): boolean {
-  return Boolean(document.querySelector('.image-reference-dialog[aria-modal="true"]'));
+  return Boolean(
+    document.querySelector(
+      '.image-reference-dialog[aria-modal="true"],.workspace-style[open]',
+    ),
+  );
 }
 
 interface PendingEditorReveal extends EditorRevealRequest {
@@ -194,12 +298,18 @@ interface PendingEditorReveal extends EditorRevealRequest {
 }
 
 interface DocumentOpenTarget {
+  readonly onOpenError?: (message: string) => void;
   readonly groupId?: string;
   readonly sourceTabId?: string;
   readonly treePreview?: boolean;
   readonly keepOpen?: boolean;
   readonly markdownLink?: boolean;
   readonly searchColumn?: number;
+  readonly searchHit?: WorkspaceSearchMatch;
+  readonly highlightFrom?: number;
+  readonly bookmark?: ReadingMark;
+  readonly onHighlightResolved?: (found: boolean) => void;
+  readonly restoreView?: Tab["current"]["view"];
 }
 
 interface LocalPreviewOverlay {
@@ -215,11 +325,6 @@ interface LocalPreviewOverlay {
 interface OpenWorkspaceState {
   readonly selection: WorkspaceSelection;
   readonly nodes: readonly WorkspaceNode[];
-}
-
-interface QuickOpenCandidate {
-  readonly node: WorkspaceNode;
-  readonly workspace: WorkspaceSelection;
 }
 
 interface SaveFailure {
@@ -249,43 +354,67 @@ interface PendingWorkspaceDelete {
   readonly dirtyPaths: readonly string[];
 }
 
-const MarkdownEditor = lazy(async () => {
-  const editor = await import("../../features/editor/MarkdownEditor");
-  return { default: editor.MarkdownEditor };
-});
+type EditorModule = typeof import("../../features/editor/MarkdownEditor");
+let loadedEditor: EditorModule | undefined;
+let loadingEditor: Promise<EditorModule> | undefined;
+
+function loadEditor() {
+  // Restoring several groups can request the module in the same commit.
+  return (loadingEditor ??= import("../../features/editor/MarkdownEditor").then(
+    (module) => {
+      loadedEditor = module;
+      return module;
+    },
+  ));
+}
+
+// Load the heavy editor on demand. Render as soon as the module resolves,
+// without waiting for a Suspense fallback's minimum display interval.
+function MarkdownEditor(props: MarkdownEditorProps) {
+  const [editor, setEditor] = useState(loadedEditor);
+  const [failure, setFailure] = useState<Error | null>(null);
+  const { t } = useI18n();
+  useEffect(() => {
+    if (editor) return;
+    let active = true;
+    void loadEditor().then(
+      (module) => {
+        if (active) setEditor(module);
+      },
+      (error: Error) => {
+        if (active) setFailure(error);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [editor]);
+  if (failure) throw failure;
+  if (!editor)
+    return (
+      <div className="editor-loading" role="status">
+        <span>{t("editor.loading")}</span>
+      </div>
+    );
+  return <editor.MarkdownEditor {...props} />;
+}
 
 function fileName(path: string): string {
   const parts = path.replaceAll("\\", "/").split("/");
   return parts.at(-1) || path;
 }
 
-function comparablePath(path: string): string {
-  const normalized = path.replaceAll("\\", "/").replace(/\/+$/u, "");
-  return /^[a-z]:\//iu.test(normalized)
-    ? normalized.toLocaleLowerCase("en-US")
-    : normalized;
-}
-
-function pathIsAtOrBelow(path: string, parentPath: string): boolean {
-  const candidate = comparablePath(path);
-  const parent = comparablePath(parentPath);
-  return candidate === parent || candidate.startsWith(`${parent}/`);
-}
-
-async function copyText(value: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value);
+async function copyText(value: string, source?: string): Promise<void> {
+  if (
+    source &&
+    typeof navigator.clipboard?.write === "function" &&
+    typeof ClipboardItem === "function"
+  ) {
+    if (!(await writeClipboardSelection(value, markCopiedLinks(source, value))))
+      throw new Error("Clipboard write failed");
     return;
   }
-  const textarea = document.createElement("textarea");
-  textarea.value = value;
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  document.body.append(textarea);
-  textarea.select();
-  const copied = document.execCommand("copy");
-  textarea.remove();
-  if (!copied) throw new Error("Clipboard write failed");
+  await copyPlainText(value);
 }
 
 function isUntitledPath(path: string): boolean {
@@ -313,6 +442,26 @@ function withoutWorkspaceEntry(
 
 function tabHistoryEntries(tab: Tab) {
   return [tab.current, ...tab.back, ...tab.forward];
+}
+
+// Undo can match the previous disk text while a write is outstanding. Wait
+// before deciding which files need consent, including mixed batch closes.
+function pendingCleanWrites(
+  state: AppState,
+  ids: readonly string[],
+  queues: ReadonlyMap<string, Promise<void>>,
+) {
+  const pending = new Set<Promise<void>>();
+  if (queues.size)
+    for (const id of ids) {
+      const tab = state.tabs[id];
+      if (!tab) continue;
+      for (const { documentId } of tabHistoryEntries(tab)) {
+        const write = queues.get(documentId);
+        if (write && !state.sessions[documentId]?.dirty) pending.add(write);
+      }
+    }
+  return [...pending];
 }
 
 function referencedDirtyDocumentIds(state: AppState): readonly string[] {
@@ -443,80 +592,42 @@ function Welcome({
 }: {
   readonly adapterKind: DesktopAdapter["kind"];
   readonly busy: boolean;
-  readonly onNewDocument: () => void;
+  readonly onNewDocument?: () => void;
   readonly onOpenFile: () => void;
   readonly onOpenWorkspace: () => void;
 }) {
   const { t } = useI18n();
+  const { settings } = useAppSettings();
   return (
     <section className="welcome" aria-labelledby="welcome-title">
-      <div className="welcome__symbol" aria-hidden="true">
-        <WorkspaceMark />
-      </div>
-      <p className="welcome__eyebrow">{t("welcome.eyebrow")}</p>
-      <h1 id="welcome-title">{t("welcome.title")}</h1>
-      <p className="welcome__lead">{t("welcome.lead")}</p>
-
+      <h1 id="welcome-title">
+        <WorkspaceMark mark={settings.notebookMark} />
+        {t("app.name")}
+      </h1>
       <div className="welcome__actions">
-        <button
-          className="primary-button"
-          disabled={busy}
-          onClick={onOpenWorkspace}
-          type="button"
-        >
+        <button disabled={busy} onClick={onOpenFile} type="button">
+          <QuickOpenIcon />
+          {t("menu.openFile")}
+          <kbd aria-hidden="true">{formatShortcut("Mod+O")}</kbd>
+        </button>
+        <button disabled={busy} onClick={onOpenWorkspace} type="button">
+          <FolderIcon />
           {busy
             ? t("welcome.opening")
             : adapterKind === "demo"
               ? t("welcome.openDemoWorkspace")
               : t("welcome.openWorkspace")}
+          <kbd aria-hidden="true">{formatShortcut("Mod+Shift+O")}</kbd>
         </button>
-        <button
-          className="secondary-button"
-          disabled={busy}
-          onClick={onOpenFile}
-          type="button"
-        >
-          {t("menu.openFile")}
-        </button>
-        <button
-          className="secondary-button"
-          disabled={busy}
-          onClick={onNewDocument}
-          type="button"
-        >
+        <button disabled={busy || !onNewDocument} onClick={onNewDocument} type="button">
+          <PlusIcon />
           {t("menu.newMarkdown")}
+          <kbd aria-hidden="true">{formatShortcut("Mod+N")}</kbd>
         </button>
       </div>
-
-      <p className="welcome__availability">
-        {adapterKind === "demo"
-          ? t("welcome.demoAvailability")
-          : t("welcome.localAvailability")}
-      </p>
-
-      <ol className="foundation-progress" aria-label={t("welcome.foundationLabel")}>
-        <li className="foundation-progress__item foundation-progress__item--ready">
-          <span className="foundation-progress__index">01</span>
-          <span>
-            <strong>{t("welcome.singleCanvas")}</strong>
-            <small>{t("welcome.singleCanvasDetail")}</small>
-          </span>
-        </li>
-        <li className="foundation-progress__item foundation-progress__item--ready">
-          <span className="foundation-progress__index">02</span>
-          <span>
-            <strong>{t("welcome.browserNavigation")}</strong>
-            <small>{t("welcome.browserNavigationDetail")}</small>
-          </span>
-        </li>
-        <li className="foundation-progress__item foundation-progress__item--ready">
-          <span className="foundation-progress__index">03</span>
-          <span>
-            <strong>{t("welcome.desktopFiles")}</strong>
-            <small>{t("welcome.desktopFilesDetail")}</small>
-          </span>
-        </li>
-      </ol>
+      {adapterKind === "demo" && (
+        <p className="welcome__availability">{t("welcome.demoAvailability")}</p>
+      )}
     </section>
   );
 }
@@ -542,6 +653,41 @@ function trapConfirmationFocus(event: KeyboardEvent, button: HTMLButtonElement |
   }
 }
 
+function focusMenuItem(
+  host: HTMLElement | null | undefined,
+  direction: "first" | "last",
+  relative = false,
+) {
+  if (!host) return;
+  const buttons = Array.from(
+    host.querySelectorAll<HTMLButtonElement>('[role="menu"] button:not(:disabled)'),
+  ).filter(
+    (button) =>
+      !button.closest(
+        ".menu-branch__items, .workspace-switcher__remove, .workspace-switcher__style",
+      ),
+  );
+  const active = document.activeElement;
+  const index = buttons.findIndex(
+    (button) =>
+      button === active ||
+      active?.closest(".workspace-switcher__row")?.firstElementChild === button,
+  );
+  const forward = direction === "first";
+  const target =
+    relative && index >= 0
+      ? buttons[(index + (forward ? 1 : -1) + buttons.length) % buttons.length]
+      : buttons.at(forward ? 0 : -1);
+  if (!target) return;
+  target.focus({ preventScroll: true });
+  const menu = target.closest<HTMLElement>('[role="menu"]');
+  if (!menu) return;
+  const frame = menu.getBoundingClientRect(),
+    item = target.getBoundingClientRect();
+  if (item.bottom > frame.bottom - 6) menu.scrollTop += item.bottom - frame.bottom + 6;
+  else if (item.top < frame.top + 6) menu.scrollTop += item.top - frame.top - 6;
+}
+
 function UnsavedCloseDialog({
   dirtyPaths,
   kind,
@@ -564,11 +710,12 @@ function UnsavedCloseDialog({
   const { t } = useI18n();
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const [reviewing, setReviewing] = useState(false);
+  const single = !reviewing && dirtyPaths.length === 1;
 
   useEffect(() => {
     const returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    cancelButtonRef.current?.focus();
+    cancelButtonRef.current?.focus({ preventScroll: true });
     const handleKeyDown = (event: KeyboardEvent) => {
       trapConfirmationFocus(event, cancelButtonRef.current);
       if (event.key !== "Escape") return;
@@ -578,7 +725,7 @@ function UnsavedCloseDialog({
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+      restoreDialogFocus(returnFocus);
     };
   }, [onCancel]);
 
@@ -599,36 +746,44 @@ function UnsavedCloseDialog({
           <h2>{t("closeConfirm.title")}</h2>
         </header>
         <div className="confirmation-dialog__body">
-          <p style={{ margin: "0 0 14px", lineHeight: 1.6 }}>
-            {t(
-              kind === "window"
-                ? "closeConfirm.windowMessage"
-                : kind === "tabs"
-                  ? "closeConfirm.tabsMessage"
-                  : "closeConfirm.tabMessage",
-              { count: dirtyPaths.length },
-            )}
-          </p>
-          {reviewing && dirtyPaths[0] && (
-            <p className="confirmation-dialog__path">
-              {t("closeConfirm.currentFile", { path: dirtyPaths[0] })}
+          {single ? (
+            <p className="confirmation-dialog__path" title={dirtyPaths[0]}>
+              {fileName(dirtyPaths[0]!)}
             </p>
+          ) : (
+            <>
+              <p style={{ margin: "0 0 14px", lineHeight: 1.6 }}>
+                {t(
+                  kind === "window"
+                    ? "closeConfirm.windowMessage"
+                    : kind === "tabs"
+                      ? "closeConfirm.tabsMessage"
+                      : "closeConfirm.tabMessage",
+                  { count: dirtyPaths.length },
+                )}
+              </p>
+              {reviewing && dirtyPaths[0] && (
+                <p className="confirmation-dialog__path">
+                  {t("closeConfirm.currentFile", { path: dirtyPaths[0] })}
+                </p>
+              )}
+              <ul
+                style={{
+                  maxHeight: 180,
+                  margin: 0,
+                  overflow: "auto",
+                  paddingLeft: 22,
+                  color: "var(--ink-700)",
+                }}
+              >
+                {dirtyPaths.map((path) => (
+                  <li key={path} title={path}>
+                    {fileName(path)}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
-          <ul
-            style={{
-              maxHeight: 180,
-              margin: 0,
-              overflow: "auto",
-              paddingLeft: 22,
-              color: "var(--ink-700)",
-            }}
-          >
-            {dirtyPaths.map((path) => (
-              <li key={path} title={path}>
-                {fileName(path)}
-              </li>
-            ))}
-          </ul>
           {error && <p role="alert">{error}</p>}
         </div>
         <footer className="settings-dialog__footer confirmation-dialog__footer">
@@ -642,7 +797,7 @@ function UnsavedCloseDialog({
             {t("common.cancel")}
           </button>
           <button
-            className="secondary-button"
+            className="secondary-button secondary-button--discard"
             disabled={busy}
             onClick={reviewing ? onDiscardOne : onConfirm}
             type="button"
@@ -657,21 +812,29 @@ function UnsavedCloseDialog({
                     : "closeConfirm.discardTab",
             )}
           </button>
-          <button
-            className="secondary-button"
-            disabled={busy || dirtyPaths.length === 0}
-            onClick={() => (reviewing ? onSave(false) : setReviewing(true))}
-            type="button"
-          >
-            {t(reviewing ? "closeConfirm.saveFile" : "closeConfirm.review")}
-          </button>
+          {!single && (
+            <button
+              className="secondary-button"
+              disabled={busy || dirtyPaths.length === 0}
+              onClick={() => (reviewing ? onSave(false) : setReviewing(true))}
+              type="button"
+            >
+              {t(reviewing ? "closeConfirm.saveFile" : "closeConfirm.review")}
+            </button>
+          )}
           <button
             className="primary-button"
             disabled={busy}
-            onClick={() => onSave(true)}
+            onClick={() => onSave(!single)}
             type="button"
           >
-            {t(busy ? "closeConfirm.saving" : "closeConfirm.saveAll")}
+            {t(
+              busy
+                ? "closeConfirm.saving"
+                : single
+                  ? "closeConfirm.saveClose"
+                  : "closeConfirm.saveAll",
+            )}
           </button>
         </footer>
       </section>
@@ -696,7 +859,7 @@ function WorkspaceDeleteDialog({
   useEffect(() => {
     const returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    cancelButtonRef.current?.focus();
+    cancelButtonRef.current?.focus({ preventScroll: true });
     const handleKeyDown = (event: KeyboardEvent) => {
       trapConfirmationFocus(event, cancelButtonRef.current);
       if (event.key !== "Escape" || busy) return;
@@ -706,7 +869,7 @@ function WorkspaceDeleteDialog({
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      returnFocus?.focus();
+      restoreDialogFocus(returnFocus);
     };
   }, [busy, onCancel]);
 
@@ -733,7 +896,7 @@ function WorkspaceDeleteDialog({
             <p
               style={{
                 margin: "14px 0 0",
-                color: "#b42318",
+                color: "var(--danger-600)",
                 lineHeight: 1.6,
               }}
             >
@@ -771,11 +934,12 @@ export function AppShell({
   adapter: providedAdapter,
 }: { readonly adapter?: DesktopAdapter } = {}) {
   const { locale, t } = useI18n();
+  const zh = locale === "zh-CN";
   const { settings, updateSettings } = useAppSettings();
+  useEffect(() => installControlHints(locale), [locale]);
   const [readingMode, setReadingMode] = useState(false);
   const readingModeRef = useRef(false);
-  const { contextMenu, onContextMenu, onPointerDownCapture, closeContextMenu } =
-    useEditorContextMenu({ readOnly: readingMode });
+
   const adapter = useMemo(
     () => providedAdapter ?? createDesktopAdapter(),
     [providedAdapter],
@@ -786,6 +950,21 @@ export function AppShell({
     createInitialAppState,
   );
   const appStateRef = useRef(appState);
+  const [locks, setLocks] = useState<ReadonlySet<string>>(() => new Set());
+  const locksRef = useRef(locks);
+  const activeLocked = locks.has(selectActiveTab(appState)?.id ?? "");
+  const { contextMenu, onContextMenu, onPointerDownCapture, closeContextMenu } =
+    useEditorContextMenu({ readOnly: readingMode || activeLocked });
+  useLayoutEffect(() => {
+    if (!locks.size || [...locks].every((id) => appState.tabs[id])) return;
+    locksRef.current = new Set([...locks].filter((id) => appState.tabs[id]));
+    setLocks(locksRef.current);
+  }, [appState.tabs, locks]);
+  const [tabHistory] = useState(() => new TabHistoryCache());
+  const [visualDocumentCache] = useState(() => new VisualDocumentCache());
+  useLayoutEffect(() => {
+    visualDocumentCache.retain(appState.sessions);
+  }, [appState.sessions, visualDocumentCache]);
   const startupBehaviorRef = useRef(settings.startupBehavior);
   const startupUpdateCheckEnabledRef = useRef(settings.checkUpdatesOnStartup);
   const [initialSnapshot] = useState(() =>
@@ -797,9 +976,27 @@ export function AppShell({
   );
   const [workspaceRestored, setWorkspaceRestored] = useState(adapter.kind !== "tauri");
   const [restoreIssues, setRestoreIssues] = useState<readonly RestoreNoticeEntry[]>([]);
-  const restoreNoticeDismissedRef = useRef(false);
+  const [restoreDismissed, setRestoreDismissed] = useState(false);
+  const unresolvedRef = useRef<readonly RestoreNoticeEntry[]>([]);
+  const recoveryRequest = useRef(0);
+  useLayoutEffect(() => {
+    unresolvedRef.current = restoreIssues;
+  }, [restoreIssues]);
+  useEffect(
+    () => () => {
+      recoveryRequest.current++;
+    },
+    [],
+  );
   const [restorePending, setRestorePending] = useState<readonly string[]>([]);
-  const restorePendingRef = useRef(new Set<string>());
+  const restorePendingRef = useRef(false);
+  const [layoutsOpen, setLayoutsOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [versionWarning, setVersionWarning] = useState(false);
+  const [cleanupRoot, setCleanupRoot] = useState<string>();
+  const pendingImageWrites = useRef(0);
+  const [inventory, setInventory] = useState<ImageInventoryRequest | null>(null);
+  const [imageChoice, setImageChoice] = useState<ImageChoice | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
   const [exportFailure, setExportFailure] = useState<{
@@ -811,6 +1008,33 @@ export function AppShell({
   const groupCounter = useRef(1);
   const documentOpenRequestsRef = useRef(new Map<string, number>());
   const workspaceVisibilityRequestsRef = useRef(new Map<string, number>());
+  // During a burst the tab and its navigation state change immediately. Avoid
+  // constructing thousands of nodes for intermediate long visual documents.
+  const lastTabSwitch = useRef({ groupId: "", at: -Infinity });
+  const tabBurstMs = 80;
+  const [pendingTab, setPendingTab] = useState<string | null>(null);
+  const scheduleTabView = useCallback((state: AppState, groupId: string, tabId: string) => {
+    const now = performance.now();
+    const last = lastTabSwitch.current;
+    const destination = state.tabs[tabId]?.current;
+    const document = destination && state.sessions[destination.documentId];
+    // Don't delay a switch for another full interval after the previous
+    // activation has already had time to settle. This used to alternate
+    // direct and delayed mounts when each long view took 100–150 ms.
+    const rapid = last.groupId === groupId && now - last.at < tabBurstMs;
+    const heavy =
+      destination?.view.editorMode === "visual" &&
+      document?.kind === "markdown" &&
+      document.mode === "normal" &&
+      document.text.length >= 24000;
+    setPendingTab(rapid && heavy ? tabId : null);
+    lastTabSwitch.current = { groupId, at: now };
+  }, []);
+  useEffect(() => {
+    if (!pendingTab) return;
+    const timer = window.setTimeout(() => setPendingTab(null), tabBurstMs);
+    return () => window.clearTimeout(timer);
+  }, [pendingTab]);
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
   const untitledCounter = useRef(1);
   const [workspaces, setWorkspaces] = useState<readonly OpenWorkspaceState[]>([]);
@@ -840,10 +1064,13 @@ export function AppShell({
   });
   const workspaceHistoryRef = useRef(workspaceHistory);
   const listWorkspaceFiles = useCallback(
-    (path: string) =>
-      getWorkspaceShowHidden(workspaceHistoryRef.current, path)
-        ? adapter.listWorkspace(path, true)
-        : adapter.listWorkspace(path),
+    (path: string) => {
+      const history = workspaceHistoryRef.current;
+      const hidden = getWorkspaceShowHidden(history, path);
+      if (getWorkspaceTreeMode(history, path) === "all")
+        return adapter.listWorkspace(path, hidden, true);
+      return hidden ? adapter.listWorkspace(path, true) : adapter.listWorkspace(path);
+    },
     [adapter],
   );
   const refreshWorkspaceFiles = useCallback(
@@ -862,18 +1089,38 @@ export function AppShell({
     [listWorkspaceFiles],
   );
   const workspacesRef = useRef(workspaces);
+  const workspaceRestoreRunRef = useRef<WorkspaceRestoreRun | null>(null);
   const restorationReadyRef = useRef(false);
   useLayoutEffect(() => {
     workspaceHistoryRef.current = workspaceHistory;
     workspacesRef.current = workspaces;
     restorationReadyRef.current = sessionRestored && workspaceRestored;
+    // A fast workspace listing may settle while document inspection is still
+    // in progress. Retain its result until React has installed the live tree.
+    if (workspaceRestored) workspaceRestoreRunRef.current = null;
   }, [workspaceHistory, workspaces, sessionRestored, workspaceRestored]);
+  const workspaceTrigger = useRef<HTMLButtonElement>(null);
+  const workspaceFocus = useRef<"first" | "last" | null>(null);
+  const [styleTarget, setStyleTarget] = useState<WorkspaceSelection | null>(null);
   const [workspaceMenuVisible, setWorkspaceMenuVisible] = useState(false);
   const restoredWorkspacesRef = useRef(false);
-  const workspaceRestoreRunRef = useRef<WorkspaceRestoreRun | null>(null);
   const closedWorkspaceRestorePathsRef = useRef(new Set<string>());
   const initialWorkspaceRestoreCandidatesRef = useRef(workspaceHistory.openWorkspaces);
   const translateRef = useRef(t);
+  const activeEditorHost = useRef<HTMLDivElement>(null);
+  const [treeViews] = useState(() => new Map<string, TreeViewState>());
+  const [outlineViews] = useState(() => new Map<string, OutlineView>());
+  const fileScroll = useRef<{ top: number; path?: string }>({ top: 0 });
+  const sidebarBody = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    for (const key of treeViews.keys())
+      if (!workspaces.some((w) => w.selection.path === key)) treeViews.delete(key);
+    if (!workspaces.length) fileScroll.current = { top: 0 };
+  }, [treeViews, workspaces]);
+  useEffect(() => {
+    for (const key of outlineViews.keys())
+      if (!appStateRef.current.tabs[key]) outlineViews.delete(key);
+  }, [outlineViews, appState.tabOrder]);
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>("files");
   const workspaceContextRequestId = useRef(0);
   const [workspaceContextRequest, setWorkspaceContextRequest] = useState<{
@@ -901,6 +1148,8 @@ export function AppShell({
     target?.focus({ preventScroll: true });
   }, [focusMode]);
   const [templateVisible, setTemplateVisible] = useState(false);
+  const [checkingLinks, setCheckingLinks] = useState(false);
+  const [backlinkPath, setBacklinkPath] = useState<string | null>(null);
   const [workspaceSearchVisible, setWorkspaceSearchVisible] = useState(false);
   const [workspaceSearchViewState, setWorkspaceSearchViewState] = useState(
     createWorkspaceSearchViewState,
@@ -908,7 +1157,8 @@ export function AppShell({
   useEffect(() => {
     trimSearchHistory(settings.searchHistoryLimit);
   }, [settings.searchHistoryLimit]);
-  const [helpVisible, setHelpVisible] = useState(false);
+  const [helpTopic, setHelpTopic] = useState<"start" | "shortcuts" | null>(null);
+  const helpVisible = helpTopic !== null;
   const mobileAccessAvailable = Boolean(
     adapter.getLanShareStatus && adapter.startLanShare && adapter.stopLanShare,
   );
@@ -995,11 +1245,15 @@ export function AppShell({
   const exitFocusLabel = locale === "zh-CN" ? "退出专注模式" : "Exit focus mode";
   const [busy, setBusy] = useState(false);
   const [localizedStatus, setStatus] = useReducer(
-    (_current: { locale: string; message: string }, message: string) => ({
+    (
+      _current: { locale: string; message: string; failed: boolean },
+      update: string | { error: string },
+    ) => ({
       locale,
-      message,
+      message: typeof update === "string" ? update : update.error,
+      failed: typeof update !== "string",
     }),
-    { locale, message: t("status.ready") },
+    { locale, message: t("status.ready"), failed: false },
   );
   const status =
     localizedStatus.locale === locale ? localizedStatus.message : t("status.ready");
@@ -1020,8 +1274,51 @@ export function AppShell({
   );
   const [quickOpenVisible, setQuickOpenVisible] = useState(false);
   const [quickOpenQuery, setQuickOpenQuery] = useState("");
+  const [staleBookmark, setStaleBookmark] = useState<ReadingMark>();
+  const [marks, setMarks] = useState<ReadingMark[]>(() =>
+    adapter.kind === "tauri" ? loadMarks() : [],
+  );
+  const marksByPath = useMemo(() => {
+    const groups = new Map<string, ReadingMark[]>();
+    for (const m of marks) {
+      const group = groups.get(m.path) ?? [];
+      group.push(m);
+      groups.set(m.path, group);
+    }
+    return groups;
+  }, [marks]);
+  const lastStoredMarks = useRef(marks);
+  useEffect(() => {
+    if (adapter.kind === "tauri" && marks !== lastStoredMarks.current) {
+      if (saveMarks(marks)) lastStoredMarks.current = marks;
+      else
+        setStatus({
+          error:
+            locale === "zh-CN" ? "书签未能保存到本机" : "Could not save bookmarks locally",
+        });
+    }
+  }, [adapter.kind, marks, locale]);
+  const closedFiles = useRef<ClosedFile[]>([]);
+  const [hasClosedFiles, setHasClosedFiles] = useState(false);
+  const [quickScope, setQuickScope] = useState<string>();
+  const [tabsOnly, setTabsOnly] = useState(false);
+  const [tabQuery, setTabQuery] = useState("");
+  const openTabsList = () => {
+    setTabsOnly(true);
+    setTabQuery("");
+    setQuickScope(undefined);
+    setQuickOpenVisible(true);
+  };
+  const openGlobalQuick = useCallback(() => {
+    setTabsOnly(false);
+    setQuickScope(undefined);
+    setQuickOpenVisible(true);
+  }, []);
   const [visual, setVisual] = useState<PreviewVisual | null>(null);
-  const [settingsVisible, setSettingsVisible] = useState(false);
+  const [settingsPage, setSettingsPage] = useState<
+    "default" | "reading" | "general" | "save" | "images" | null
+  >(null);
+  const settingsVisible = settingsPage !== null;
   const [aboutVisible, setAboutVisible] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
   const [updatePromptReady, setUpdatePromptReady] = useState(false);
@@ -1064,6 +1361,12 @@ export function AppShell({
     };
   }, []);
   const [moreMenuVisible, setMoreMenuVisible] = useState(false);
+  const moreFocus = useRef<"first" | "last" | null>(null);
+  useLayoutEffect(() => {
+    if (moreMenuVisible && moreFocus.current)
+      focusMenuItem(moreActionsButtonRef.current?.parentElement, moreFocus.current);
+    moreFocus.current = null;
+  }, [moreMenuVisible]);
   const [pendingCloseRequest, setPendingCloseRequest] =
     useState<PendingCloseRequest | null>(null);
   const [closeSaveBusy, setCloseSaveBusy] = useState(false);
@@ -1156,21 +1459,24 @@ export function AppShell({
     setMoreMenuVisible(false);
     setWorkspaceMenuVisible(false);
     setQuickOpenVisible(false);
-    setSettingsVisible(false);
+    setSettingsPage(null);
     closeContextMenu();
     closeLocalPreview();
     setAboutVisible(true);
   }, [closeContextMenu, closeLocalPreview]);
-  const openHelp = useCallback(() => {
-    setMoreMenuVisible(false);
-    setWorkspaceMenuVisible(false);
-    setQuickOpenVisible(false);
-    setWorkspaceSearchVisible(false);
-    setSettingsVisible(false);
-    closeContextMenu();
-    closeLocalPreview();
-    setHelpVisible(true);
-  }, [closeContextMenu, closeLocalPreview]);
+  const openHelp = useCallback(
+    (topic: "start" | "shortcuts" = "start") => {
+      setMoreMenuVisible(false);
+      setWorkspaceMenuVisible(false);
+      setQuickOpenVisible(false);
+      setWorkspaceSearchVisible(false);
+      setSettingsPage(null);
+      closeContextMenu();
+      closeLocalPreview();
+      setHelpTopic(topic);
+    },
+    [closeContextMenu, closeLocalPreview],
+  );
   const updateMobileAccessPort = useCallback((port: string) => {
     setMobileAccessPort(port);
     const parsed = parseMobileAccessPort(port);
@@ -1219,8 +1525,8 @@ export function AppShell({
     setWorkspaceMenuVisible(false);
     setQuickOpenVisible(false);
     setWorkspaceSearchVisible(false);
-    setSettingsVisible(false);
-    setHelpVisible(false);
+    setSettingsPage(null);
+    setHelpTopic(null);
     setAboutVisible(false);
     closeContextMenu();
     closeLocalPreview();
@@ -1373,14 +1679,26 @@ export function AppShell({
     Readonly<Record<string, PendingEditorReveal>>
   >({});
   const revealCounter = useRef(1);
+  // WebKit sends input events containing the marked (uncommitted) text.
+  // Preserve live editing, but keep it off disk until composition has ended.
+  const composingEditors = useRef(new Map<string, HTMLElement>());
   const autoSaveTimersRef = useRef(new Map<string, AutoSaveSchedule>());
   const autoSaveGenerationsRef = useRef(new Map<string, number>());
+  const renameInFlight = useRef(false);
+  const [renamePrompt, setRenamePrompt] = useState<RenamePrompt | null>(null);
+  const renameGeneration = useRef(0);
   const saveQueuesRef = useRef(new Map<string, Promise<void>>());
   const nativeCloseCommittedRef = useRef(false);
   const confirmationPendingRef = useRef(false);
 
   useLayoutEffect(() => {
     confirmationPendingRef.current = Boolean(
+      layoutsOpen ||
+      versionsOpen ||
+      cleanupRoot ||
+      inventory ||
+      imageChoice ||
+      renamePrompt ||
       pendingCloseRequest ||
       pendingWorkspaceDelete ||
       imageSettingsWorkspace ||
@@ -1390,6 +1708,12 @@ export function AppShell({
       availableUpdate,
     );
   }, [
+    layoutsOpen,
+    versionsOpen,
+    cleanupRoot,
+    inventory,
+    imageChoice,
+    renamePrompt,
     pendingCloseRequest,
     pendingWorkspaceDelete,
     imageSettingsWorkspace,
@@ -1402,9 +1726,13 @@ export function AppShell({
   useLayoutEffect(() => {
     appStateRef.current = appState;
   }, [appState]);
+  useLayoutEffect(() => {
+    tabHistory.retain(appStateRef.current);
+  }, [appState.sessions, appState.tabOrder, tabHistory]);
 
   const commitAction = useCallback((action: AppStateAction) => {
     if (action.type !== "session/restore") restoreCancelledRef.current = true;
+    if (action.type !== "tab/update-view") recoveryRequest.current++;
     const next = appStateReducer(appStateRef.current, action);
     appStateRef.current = next;
     dispatch(action);
@@ -1413,13 +1741,27 @@ export function AppShell({
 
   const persistBrowsing = useCallback(() => {
     if (adapter.kind !== "tauri" || !restorationReadyRef.current) return;
-    saveSessionSnapshot(
-      buildSessionSnapshot(appStateRef.current, {
-        workspacePaths: workspacesRef.current.map((workspace) => workspace.selection.path),
-        activeWorkspacePath: workspaceHistoryRef.current.activeWorkspacePath,
-      }),
-    );
-  }, [adapter.kind]);
+    const state = appStateRef.current;
+    const live = buildSessionSnapshot(state, {
+      workspacePaths: workspacesRef.current.map((workspace) => workspace.selection.path),
+      activeWorkspacePath: workspaceHistoryRef.current.activeWorkspacePath,
+    });
+    saveSessionSnapshot(retainMissing(live, initialSnapshot, state, unresolvedRef.current));
+  }, [adapter.kind, initialSnapshot]);
+
+  const rememberRecovered = useCallback((moved: ReadonlyMap<string, string>) => {
+    if (!moved.size) return;
+    setWorkspaceHistory((current) => {
+      let next: WorkspaceHistoryState = {
+        ...current,
+        recentFiles: current.recentFiles.filter((item) => !moved.has(item.path)),
+      };
+      for (const path of moved.values())
+        next = rememberFile(next, { path, name: fileName(path) });
+      return next;
+    });
+    setStatus(translateRef.current("status.recoveredFiles", { count: moved.size }));
+  }, []);
 
   useEffect(() => {
     if (sessionRestored) return;
@@ -1430,15 +1772,24 @@ export function AppShell({
         adapter,
         () =>
           !cancelled && !restoreCancelledRef.current && !nativeCloseCommittedRef.current,
+        async () => {
+          const roots =
+            (await workspaceRestoreRunRef.current?.promise) ?? workspacesRef.current;
+          return roots.flatMap((root) =>
+            root && !closedWorkspaceRestorePathsRef.current.has(root.selection.path)
+              ? root.nodes
+              : [],
+          );
+        },
       ).then((result) => {
         if (cancelled) return;
         if (result && !restoreCancelledRef.current) {
           commitAction({ type: "session/restore", state: result.state });
-          if (!restoreNoticeDismissedRef.current)
-            setRestoreIssues((current) => [
-              ...current,
-              ...result.skippedPaths.map((path) => ({ kind: "document" as const, path })),
-            ]);
+          rememberRecovered(result.relocated);
+          setRestoreIssues((current) => [
+            ...current,
+            ...result.skippedPaths.map((path) => ({ kind: "document" as const, path })),
+          ]);
         }
         setSessionRestored(true);
       });
@@ -1446,7 +1797,7 @@ export function AppShell({
     return () => {
       cancelled = true;
     };
-  }, [adapter, commitAction, initialSnapshot, sessionRestored]);
+  }, [adapter, commitAction, initialSnapshot, sessionRestored, rememberRecovered]);
 
   useEffect(() => {
     if (!sessionRestored || !workspaceRestored) return;
@@ -1462,6 +1813,7 @@ export function AppShell({
     workspaceHistory,
     sessionRestored,
     workspaceRestored,
+    restoreIssues,
     persistBrowsing,
   ]);
 
@@ -1482,29 +1834,38 @@ export function AppShell({
       });
   }, [adapter.kind, persistBrowsing]);
 
-  const requestNativeWindowClose = useCallback(() => {
-    if (
-      adapter.kind !== "tauri" ||
-      nativeCloseCommittedRef.current ||
-      confirmationPendingRef.current ||
-      imageSaveAsPendingRef.current ||
-      hasImageReferenceDialog()
-    ) {
-      return;
-    }
-    const state = appStateRef.current;
-    const dirtyDocumentIds = referencedDirtyDocumentIds(state);
-    if (dirtyDocumentIds.length > 0) {
-      setPendingCloseRequest({
-        kind: "window",
-        tabIds: [...state.tabOrder],
-        discardedTexts: new Map(),
-      });
-      setCloseSaveError(null);
-      return;
-    }
-    destroyNativeWindow();
-  }, [adapter.kind, destroyNativeWindow]);
+  const requestNativeWindowClose = useCallback(
+    function closeWindow() {
+      if (
+        adapter.kind !== "tauri" ||
+        renameInFlight.current ||
+        nativeCloseCommittedRef.current ||
+        confirmationPendingRef.current ||
+        imageSaveAsPendingRef.current ||
+        hasImageReferenceDialog()
+      ) {
+        return;
+      }
+      const state = appStateRef.current;
+      const dirtyDocumentIds = referencedDirtyDocumentIds(state);
+      const pending = pendingCleanWrites(state, state.tabOrder, saveQueuesRef.current);
+      if (pending.length) {
+        void Promise.all(pending).then(closeWindow);
+        return;
+      }
+      if (dirtyDocumentIds.length > 0) {
+        setPendingCloseRequest({
+          kind: "window",
+          tabIds: [...state.tabOrder],
+          discardedTexts: new Map(),
+        });
+        setCloseSaveError(null);
+        return;
+      }
+      destroyNativeWindow();
+    },
+    [adapter.kind, destroyNativeWindow],
+  );
 
   useEffect(() => {
     if (adapter.kind === "tauri") return undefined;
@@ -1579,7 +1940,6 @@ export function AppShell({
         return;
       restoredWorkspacesRef.current = true;
       setWorkspaceRestored(true);
-      workspaceRestoreRunRef.current = null;
       const available: OpenWorkspaceState[] = [];
       for (const workspace of restored) {
         if (
@@ -1595,11 +1955,10 @@ export function AppShell({
           !manuallyOpenedPaths.includes(selection.path) &&
           !closedWorkspaceRestorePathsRef.current.has(selection.path),
       );
-      if (!restoreNoticeDismissedRef.current)
-        setRestoreIssues((current) => [
-          ...current,
-          ...missing.map(({ path }) => ({ kind: "workspace" as const, path })),
-        ]);
+      setRestoreIssues((current) => [
+        ...current,
+        ...missing.map(({ path }) => ({ kind: "workspace" as const, path })),
+      ]);
       setWorkspaces((current) =>
         appendUniqueWorkspaces(
           current,
@@ -1645,15 +2004,30 @@ export function AppShell({
       if (!element?.closest(".more-menu-host")) setMoreMenuVisible(false);
       if (!element?.closest(".workspace-identity-host")) setWorkspaceMenuVisible(false);
     };
+    const blur = () => {
+      setMoreMenuVisible(false);
+      setWorkspaceMenuVisible(false);
+    };
+    window.addEventListener("blur", blur);
     document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
+    return () => {
+      window.removeEventListener("blur", blur);
+      document.removeEventListener("pointerdown", close);
+    };
   }, [moreMenuVisible, workspaceMenuVisible]);
+  useLayoutEffect(() => {
+    if (workspaceMenuVisible && workspaceFocus.current)
+      focusMenuItem(workspaceTrigger.current?.parentElement, workspaceFocus.current);
+    workspaceFocus.current = null;
+  }, [workspaceMenuVisible]);
 
   const activeTab = selectActiveTab(appState);
   const activeSession = activeTab
     ? selectCurrentSession(appState, activeTab.id)
     : undefined;
+  const focusedRoot = appState.workspaceFocus?.root;
   const editorGroups = selectEditorGroups(appState);
+  const visibleTabs = editorGroups.reduce((n, g) => n + g.tabs.length, 0);
   const canGoBack = selectCanNavigateBack(appState);
   const canGoForward = selectCanNavigateForward(appState);
   const editorMode =
@@ -1661,12 +2035,111 @@ export function AppShell({
       ? "source"
       : (activeTab?.current.view.editorMode ?? "visual");
   const activeDocumentPath = activeSession?.path;
+  useLayoutEffect(() => {
+    closeContextMenu();
+    setMoreMenuVisible(false);
+    setWorkspaceMenuVisible(false);
+  }, [activeTab?.id, activeSession?.id, editorMode, closeContextMenu]);
+  useLayoutEffect(() => {
+    const box = sidebarBody.current;
+    if (!box || sidebarMode !== "files" || sidebarCollapsed) return;
+    if (fileScroll.current.path === activeDocumentPath)
+      box.scrollTop = fileScroll.current.top;
+    fileScroll.current = { top: box.scrollTop, path: activeDocumentPath };
+  }, [activeDocumentPath, sidebarMode, sidebarCollapsed]);
+  const scanBacklinks = useCallback(
+    (signal: AbortSignal, mentions = false, alias?: string) =>
+      findBacklinks(
+        adapter,
+        workspacesRef.current,
+        appStateRef.current,
+        backlinkPath!,
+        signal,
+        mentions,
+        alias,
+      ),
+    [adapter, backlinkPath],
+  );
+  if (backlinkPath && activeDocumentPath !== backlinkPath) setBacklinkPath(null);
+  const sidebarFolder =
+    !workspaces.length && activeDocumentPath ? containingFolder(activeDocumentPath) : null;
   const activeDocumentWorkspacePath = activeDocumentPath
-    ? workspaces
-        .filter((item) => pathIsAtOrBelow(activeDocumentPath, item.selection.path))
-        .sort((left, right) => right.selection.path.length - left.selection.path.length)[0]
-        ?.selection.path
+    ? owningRoot(activeDocumentPath, workspaces)
     : undefined;
+  function openNoteImages() {
+    if (!activeSession || !activeTab || isUntitledPath(activeSession.path)) return;
+    setMoreMenuVisible(false);
+    const { path, text, editorKey } = activeSession;
+    const id = activeTab.id;
+    const directory = activeDocumentWorkspacePath
+      ? getWorkspaceImageDirectory(workspaceHistoryRef.current, activeDocumentWorkspacePath)
+      : null;
+    setInventory({
+      note: { path, text },
+      directory,
+      locate: (position, imageSource) => {
+        const state = appStateRef.current;
+        const tab = selectActiveTab(state);
+        const current = tab && selectCurrentSession(state, tab.id);
+        setInventory(null);
+        if (
+          tab?.id !== id ||
+          !current ||
+          current.editorKey !== editorKey ||
+          current.path !== path ||
+          current.text !== text
+        ) {
+          setStatus({
+            error: zh
+              ? "文档已变化，请重新打开本篇图片"
+              : "Note changed. Reopen Note images.",
+          });
+          return;
+        }
+        setEditorRevealForTab(id, {
+          documentId: current.id,
+          position: normalizedSource(text.slice(0, position)).length,
+          imageSource,
+          semanticPosition: semanticPositionFromMarkdown(text, position),
+          requestId: revealCounter.current++,
+        });
+      },
+      others: Object.values(appStateRef.current.sessions)
+        .filter((s) => s.kind === "markdown" && s.path !== path && !isUntitledPath(s.path))
+        .map(({ path, text }) => ({ path, text })),
+      update:
+        readingMode || activeLocked || activeSession.externalChange
+          ? undefined
+          : (plan, commit) => {
+              const state = appStateRef.current;
+              const tab = selectActiveTab(state);
+              const session = tab && selectCurrentSession(state, tab.id);
+              if (
+                !tab ||
+                tab.id !== id ||
+                !session ||
+                session.editorKey !== editorKey ||
+                session.path !== path ||
+                session.text !== text ||
+                session.externalChange ||
+                readingModeRef.current ||
+                locksRef.current.has(id) ||
+                renameInFlight.current ||
+                (session.mode === "sourceOnly" ? "source" : tab.current.view.editorMode) !==
+                  editorMode
+              )
+                return false;
+              const host = Array.from(
+                document.querySelectorAll<HTMLElement>(
+                  ".external-document-view[data-editor-tab]",
+                ),
+              ).find(
+                (el) => el.dataset.editorTab === id && el.dataset.session === session.id,
+              );
+              return !!host && updateImages(host, editorMode, plan, commit);
+            },
+    });
+  }
   const followedDocumentKey = JSON.stringify([
     activeTab?.id,
     activeDocumentPath,
@@ -1686,20 +2159,122 @@ export function AppShell({
   const activeWorkspace = useMemo(
     () =>
       workspaces.find(
-        (item) => item.selection.path === workspaceHistory.activeWorkspacePath,
+        (item) =>
+          item.selection.path === (focusedRoot ?? workspaceHistory.activeWorkspacePath),
       ) ??
       workspaces[0] ??
       null,
-    [workspaceHistory.activeWorkspacePath, workspaces],
+    [workspaceHistory.activeWorkspacePath, workspaces, focusedRoot],
   );
   const workspace = activeWorkspace?.selection ?? null;
+  const appearanceFor = (path: string) =>
+    workspaceHistory.openWorkspaces.find((item) => item.path === path)?.appearance ??
+    defaultCover(path, settings.notebookMark);
+  function editWorkspaceStyle(selection: WorkspaceSelection) {
+    setWorkspaceMenuVisible(false);
+    setStyleTarget(selection);
+  }
+  function closeWorkspaceStyle() {
+    setStyleTarget(null);
+    workspaceTrigger.current?.focus({ preventScroll: true });
+  }
+  const workspaceCaptions = useMemo(
+    () =>
+      parentCaptions(
+        workspaces.map((item) => item.selection),
+        { duplicatesOnly: true },
+      ),
+    [workspaces],
+  );
+  const activeParent = workspace && workspaceCaptions.get(workspace.path);
+  const cleanupAction: MenuAction | undefined =
+    workspace && adapter.scanUnusedImages && adapter.trashUnusedImages
+      ? {
+          icon: <MenuIcon name="cleanup" />,
+          label: zh ? "清理未引用图片…" : "Unused images…",
+          keywords:
+            "清理图片 图片清理 清理附件 附件清理 删除图片 无用图片 cleanup remove orphan unused images",
+          qualified: !!activeParent,
+          path: workspace.path,
+          hint:
+            (activeDocumentWorkspacePath && activeDocumentWorkspacePath !== workspace.path
+              ? zh
+                ? "仅限 "
+                : "Only "
+              : "") +
+            (activeParent
+              ? activeParent.replace(/\/$/u, "") + "/" + workspace.name
+              : workspace.name),
+          run: () => {
+            setWorkspaceMenuVisible(false);
+            setMoreMenuVisible(false);
+            setCleanupRoot(workspace.path);
+          },
+        }
+      : undefined;
+  const recentRoots = workspaceMenuVisible
+    ? workspaceHistory.recentWorkspaces
+        .filter((recent) => !workspaces.some((item) => item.selection.path === recent.path))
+        .slice(0, 6)
+    : [];
+  const recentDocs = workspaceMenuVisible
+    ? workspaceHistory.recentFiles
+        .filter((item) => !focusedRoot || owningRoot(item.path, workspaces) === focusedRoot)
+        .slice(0, 6)
+    : [];
+  const localDocs =
+    workspace && workspaceMenuVisible
+      ? recentDocs.filter(({ path }) => owningRoot(path, workspaces) === workspace.path)
+      : [];
+  const recentGroups =
+    localDocs.length && localDocs.length < recentDocs.length
+      ? [
+          {
+            title: zh ? "当前工作区 · 最近文件" : "Recent in this workspace",
+            files: localDocs,
+          },
+          {
+            title: zh ? "其他最近文件" : "Other recent files",
+            files: recentDocs.filter((file) => !localDocs.includes(file)),
+          },
+        ]
+      : recentDocs.length
+        ? [{ title: t("menu.recentFiles"), files: recentDocs }]
+        : [];
+  const recentNames = workspaceMenuVisible
+    ? ambiguousNoteNames(recentDocs.map((file) => file.name))
+    : null;
+  const recentParents = workspaceMenuVisible
+    ? parentCaptions([...workspaces.map((w) => w.selection), ...recentRoots, ...recentDocs])
+    : null;
+  if (recentParents && workspaces.length > 1) {
+    for (const { path } of recentDocs) {
+      const root = owningRoot(path, workspaces);
+      const selection = workspaces.find((w) => w.selection.path === root)?.selection;
+      if (!selection) continue;
+      const owner = workspaceCaptions.get(selection.path);
+      const rootLabel = owner
+        ? owner.replace(/\/$/u, "") + "/" + selection.name
+        : selection.name;
+      const parent = recentParents.get(path);
+      const relative = path
+        .slice(selection.path.length)
+        .replaceAll("\\", "/")
+        .replace(/^\//u, "");
+      const dir = relative.slice(0, Math.max(0, relative.lastIndexOf("/")));
+      const tail = parent && dir.endsWith(parent) ? parent : dir;
+      recentParents.set(path, tail ? rootLabel + " / " + tail : rootLabel);
+    }
+  }
   const searchRoots = useMemo<WorkspaceSearchRoot[]>(
     () =>
-      workspaces.map(({ selection }) => ({
-        path: selection.path,
-        showHidden: getWorkspaceShowHidden(workspaceHistory, selection.path),
-      })),
-    [workspaces, workspaceHistory],
+      workspaces
+        .filter((item) => !focusedRoot || item.selection.path === focusedRoot)
+        .map(({ selection }) => ({
+          path: selection.path,
+          showHidden: getWorkspaceShowHidden(workspaceHistory, selection.path),
+        })),
+    [workspaces, workspaceHistory, focusedRoot],
   );
   const searchWorkspaces = useMemo(
     () => adapter.searchWorkspaces?.bind(adapter),
@@ -1731,24 +2306,72 @@ export function AppShell({
       ),
     [workspaces],
   );
+  const inspectCurrentLinks = useCallback(
+    async (signal: AbortSignal) => {
+      const session = backlinkPath && appStateRef.current.sessions[backlinkPath];
+      if (!session) throw Error("No active document");
+      return checkLinks(
+        adapter,
+        session.path,
+        session.text,
+        session.dirty,
+        workspacesRef.current
+          .map((w) => w.selection.path)
+          .filter((root) => pathIsAtOrBelow(session.path, root))
+          .sort((a, b) => b.length - a.length)[0] ?? "",
+        allWorkspaceFiles.map((item) => item.node.path),
+        signal,
+      );
+    },
+    [adapter, backlinkPath, allWorkspaceFiles],
+  );
+  const linkCatalog = useMemo(
+    () => ({
+      files: allWorkspaceFiles,
+      read: async (path: string) => {
+        const session = appStateRef.current.sessions[path];
+        if (session) return session.text;
+        const result = await adapter.openDocument(path);
+        return result.status === "editable" &&
+          result.documentKind === "markdown" &&
+          result.path === path
+          ? result.content
+          : undefined;
+      },
+    }),
+    [adapter, allWorkspaceFiles],
+  );
   const quickOpenFiles = useMemo(() => {
-    const query = quickOpenQuery.trim().toLocaleLowerCase();
-    return query
-      ? allWorkspaceFiles.filter(({ node, workspace: candidateWorkspace }) =>
-          `${candidateWorkspace.name}/${node.relativePath}`
-            .toLocaleLowerCase()
-            .includes(query),
-        )
-      : allWorkspaceFiles;
-  }, [allWorkspaceFiles, quickOpenQuery]);
+    if (!quickOpenVisible) return [];
+    return quickCandidates(
+      appState,
+      allWorkspaceFiles,
+      workspaceHistory.recentFiles,
+      tabsOnly ? tabQuery : quickOpenQuery,
+      tabsOnly,
+      quickScope ? (path) => pathIsAtOrBelow(path, quickScope) : undefined,
+    );
+  }, [
+    appState,
+    workspaceHistory.recentFiles,
+    tabsOnly,
+    tabQuery,
+    allWorkspaceFiles,
+    quickOpenQuery,
+    quickOpenVisible,
+    quickScope,
+  ]);
 
   const nextTabId = useCallback(() => `tab-${tabCounter.current++}`, []);
 
-  const editSessionDocument = useCallback((documentId: string, text: string) => {
-    const action = editDocument(documentId, text);
-    appStateRef.current = appStateReducer(appStateRef.current, action);
-    dispatch(action);
-  }, []);
+  const editSessionDocument = useCallback(
+    (documentId: string, text: string) => {
+      const next = commitAction(editDocument(documentId, text));
+      if (!next.sessions[documentId]?.dirty)
+        setSaveFailure((failure) => (failure?.documentId === documentId ? null : failure));
+    },
+    [commitAction],
+  );
 
   const setEditorRevealForTab = useCallback(
     (tabId: string, reveal: PendingEditorReveal | null) => {
@@ -1767,20 +2390,52 @@ export function AppShell({
     setWorkspaceHistory((current) => activateRememberedWorkspace(current, path));
   }, []);
 
+  const changeScope = useCallback(
+    (root: string | null, available = workspacesRef.current) => {
+      if ([...composingEditors.current.values()].some((el) => isActiveEditorSurface(el)))
+        return;
+      for (const group of appStateRef.current.editorGroups) {
+        const requests = documentOpenRequestsRef.current;
+        requests.set(group.id, (requests.get(group.id) ?? 0) + 1);
+      }
+      setPendingTab(null);
+      setWorkspaceMenuVisible(false);
+      setQuickOpenVisible(false);
+      if (root) activateWorkspace(root);
+      commitAction({
+        type: "workspace/scope",
+        root,
+        roots: available.map((item) => item.selection.path),
+      });
+    },
+    [activateWorkspace, commitAction],
+  );
+  const lastSearchRoot = useRef(focusedRoot);
+  useLayoutEffect(() => {
+    if (lastSearchRoot.current === focusedRoot) return;
+    lastSearchRoot.current = focusedRoot;
+    setWorkspaceSearchViewState(createWorkspaceSearchViewState());
+  }, [focusedRoot]);
   const addWorkspace = useCallback(
     async (selection: WorkspaceSelection) => {
       const existing = workspaces.find((item) => item.selection.path === selection.path);
       if (existing) {
-        activateWorkspace(selection.path);
+        if (appStateRef.current.workspaceFocus) changeScope(selection.path);
+        else activateWorkspace(selection.path);
         return existing;
       }
       const nodes = await listWorkspaceFiles(selection.path);
       const opened = { selection, nodes } satisfies OpenWorkspaceState;
       setWorkspaces((current) => appendUniqueWorkspaces(current, [opened]));
       setWorkspaceHistory((current) => rememberWorkspace(current, selection));
+      if (appStateRef.current.workspaceFocus)
+        changeScope(
+          selection.path,
+          appendUniqueWorkspaces(workspacesRef.current, [opened]),
+        );
       return opened;
     },
-    [activateWorkspace, listWorkspaceFiles, workspaces],
+    [activateWorkspace, changeScope, listWorkspaceFiles, workspaces],
   );
 
   const openDocument = useCallback(
@@ -1791,8 +2446,26 @@ export function AppShell({
       targetLine?: number,
       target: DocumentOpenTarget = {},
     ) => {
+      if (renameInFlight.current) return;
+      const openingGeneration = renameGeneration.current;
       restoreCancelledRef.current = true;
+      recoveryRequest.current++;
       const initialState = appStateRef.current;
+      const missingBookmark = (position: number | null) => {
+        if (!target.bookmark) return false;
+        if (position !== null) {
+          setStaleBookmark(undefined);
+          return false;
+        }
+        setStaleBookmark(target.bookmark);
+        setStatus({
+          error:
+            locale === "zh-CN"
+              ? "原章节已变化，请在原文中重新绑定"
+              : "Section changed. Rebind in the original document.",
+        });
+        return true;
+      };
       const initialTab = target.sourceTabId
         ? initialState.tabs[target.sourceTabId]
         : selectActiveTab(initialState);
@@ -1807,7 +2480,7 @@ export function AppShell({
       // Capture the destination before disk I/O. A later click in another split
       // must not redirect this request, and a double-click must win over preview.
       const requestId = (documentOpenRequestsRef.current.get(groupId) ?? 0) + 1;
-      if (disposition === "current")
+      if (disposition === "current" || target.restoreView)
         documentOpenRequestsRef.current.set(groupId, requestId);
       const initialSession = initialTab
         ? selectCurrentSession(initialState, initialTab.id)
@@ -1820,8 +2493,10 @@ export function AppShell({
       ) {
         // In-page navigation uses the current (possibly unsaved) body. Reading
         // the disk here breaks anchors in untitled or externally moved files.
-        if (anchor) {
-          const position = findMarkdownAnchorPosition(initialSession.text, anchor) ?? 0;
+        if (anchor || target.highlightFrom !== undefined) {
+          const found = findMarkdownAnchorPosition(initialSession.text, anchor);
+          if (missingBookmark(found)) return;
+          const position = found ?? 0;
           commitAction(
             navigateToView(
               initialTab.id,
@@ -1837,6 +2512,8 @@ export function AppShell({
           );
           setEditorRevealForTab(initialTab.id, {
             documentId: initialSession.id,
+            highlightFrom: target.highlightFrom,
+            onHighlightResolved: target.onHighlightResolved,
             anchor,
             headingText: extractOutline(initialSession.text).find(
               (item) => item.from === position,
@@ -1848,10 +2525,11 @@ export function AppShell({
         return;
       }
       const requestIsCurrent = () => {
+        if (openingGeneration !== renameGeneration.current) return false;
         const state = appStateRef.current;
         const group = state.editorGroups.find((item) => item.id === groupId);
         if (!group) return false;
-        if (disposition !== "current") return true;
+        if (disposition !== "current" && !target.restoreView) return true;
         if (documentOpenRequestsRef.current.get(groupId) !== requestId) return false;
         // New, moved, or explicitly opened tabs can change the displayed page
         // without passing through the tab-selection handler.
@@ -1860,6 +2538,7 @@ export function AppShell({
         // Closing or moving it while disk I/O runs must not resurrect or overwrite it.
         return (
           target.treePreview ||
+          target.restoreView !== undefined ||
           !initialTab ||
           selectTabGroupId(state, initialTab.id) === groupId
         );
@@ -1869,17 +2548,18 @@ export function AppShell({
         const result = await adapter.openDocument(path);
         if (!requestIsCurrent()) return;
         if (result.status === "blocked") {
-          setStatus(
+          const error =
             result.reason === "largeDataUri"
               ? t("status.openFailedDataUri")
               : result.reason === "lineTooLong"
                 ? t("status.openFailedLongLine")
-                : t("status.openFailedUtf8"),
-          );
+                : t("status.openFailedUtf8");
+          if (target.onOpenError) target.onOpenError(error);
+          else setStatus({ error });
           return;
         }
         if (target.markdownLink && result.documentKind !== "markdown") {
-          setStatus(t("status.linkNotFound", { target: path }));
+          setStatus({ error: t("status.linkNotFound", { target: path }) });
           return;
         }
 
@@ -1892,45 +2572,90 @@ export function AppShell({
           cached && (cached.dirty || referencedDocumentIds(currentState).has(cached.id))
             ? cached.text
             : result.content;
+        const hit = target.searchHit && resolveSearchHit(navigationText, target.searchHit);
+        if (target.searchHit && !hit) {
+          setStatus({ error: t("status.searchStale") });
+          return;
+        }
+        const resolvedLine = hit?.line ?? targetLine;
+        const found =
+          result.documentKind === "markdown" && anchor
+            ? findMarkdownAnchorPosition(navigationText, anchor)
+            : null;
+        if (missingBookmark(found)) return;
         const anchorPosition =
-          target.searchColumn !== undefined && targetLine
+          hit?.position ??
+          (target.searchColumn !== undefined && targetLine
             ? sourcePositionAtLine(navigationText, targetLine, target.searchColumn)
-            : result.documentKind === "markdown"
-              ? (findMarkdownAnchorPosition(navigationText, anchor) ?? 0)
-              : 0;
+            : (found ?? 0));
         const anchorHeading =
-          result.documentKind === "markdown"
+          anchor && result.documentKind === "markdown"
             ? extractOutline(navigationText).find((item) => item.from === anchorPosition)
                 ?.title
             : undefined;
-        const targetView = createViewState({
-          anchor,
-          editorMode:
-            result.documentKind === "text" || result.mode === "sourceOnly"
-              ? "source"
-              : currentTab?.current.path === document.path
-                ? currentTab.current.view.editorMode
-                : "visual",
-          selectionFrom: anchorPosition,
-          selectionTo: anchorPosition,
-          visualSelectionFrom: anchorPosition,
-          visualSelectionTo: anchorPosition,
-        });
+        const targetView = createViewState(
+          target.restoreView
+            ? {
+                ...target.restoreView,
+                editorMode:
+                  result.documentKind === "text" || result.mode === "sourceOnly"
+                    ? "source"
+                    : target.restoreView.editorMode,
+              }
+            : {
+                anchor,
+                editorMode:
+                  result.documentKind === "text" || result.mode === "sourceOnly"
+                    ? "source"
+                    : currentTab?.current.path === document.path
+                      ? currentTab.current.view.editorMode
+                      : "visual",
+                selectionFrom: anchorPosition,
+                selectionTo: anchorPosition,
+                visualSelectionFrom: anchorPosition,
+                visualSelectionTo: anchorPosition,
+              },
+        );
 
-        // An explicit Markdown navigation must not replace a kept/edited page.
-        // Its destination is a new preview tab, so subsequent ordinary links can
-        // replace that preview. Same-document anchors always stay in their tab.
+        // Keep the source project's last page when crossing roots, including
+        // Quick Open. An in-document anchor always stays in its original tab.
         const keepSourceTab =
-          target.markdownLink &&
           disposition === "current" &&
           currentTab &&
           currentTab.current.path !== document.path &&
-          (!currentTab.preview ||
-            currentState.sessions[currentTab.current.documentId]?.dirty);
-        const focusDestination = focusedGroupAfterRead === groupId;
+          (crossesWorkspace(currentTab.current.path) ||
+            (target.markdownLink &&
+              (!currentTab.preview ||
+                currentState.sessions[currentTab.current.documentId]?.dirty)));
+        function crossesWorkspace(from: string) {
+          const scope = currentState.workspaceFocus;
+          if (scope) return owningRoot(document.path, workspaces) !== scope.root;
+          if (workspaces.length < 2 || isUntitledPath(from)) return false;
+          return owningRoot(from, workspaces) !== owningRoot(document.path, workspaces);
+        }
+        const focusDestination =
+          focusedGroupAfterRead === groupId ||
+          (target.restoreView !== undefined &&
+            initialState.activeEditorGroupId === focusedGroupAfterRead);
 
         let targetTabId: string;
         if (target.treePreview) {
+          // An unedited preview belongs to its project even in combined mode.
+          if (workspaces.length > 1 && !currentState.workspaceFocus) {
+            const group = currentState.editorGroups.find((item) => item.id === groupId);
+            const preview = group?.tabIds
+              .map((id) => currentState.tabs[id])
+              .find((tab) => tab?.preview);
+            if (
+              preview &&
+              crossesWorkspace(preview.current.path) &&
+              !group?.tabIds.some(
+                (id) => currentState.tabs[id]?.current.path === document.path,
+              )
+            ) {
+              commitAction(keepTabOpen(preview.id));
+            }
+          }
           const next = commitAction(
             openPreviewTab(
               nextTabId(),
@@ -1966,9 +2691,13 @@ export function AppShell({
         }
         setEditorRevealForTab(
           targetTabId,
-          anchor || (target.searchColumn !== undefined && targetLine)
+          anchor ||
+            target.highlightFrom !== undefined ||
+            (target.searchColumn !== undefined && targetLine)
             ? {
                 documentId: document.path,
+                highlightFrom: target.highlightFrom,
+                onHighlightResolved: target.onHighlightResolved,
                 anchor,
                 headingText: target.searchColumn !== undefined ? undefined : anchorHeading,
                 position: anchorPosition,
@@ -2006,7 +2735,7 @@ export function AppShell({
         }
         setCodeTargetLines((current) => {
           const next = { ...current };
-          if (targetLine) next[targetTabId] = targetLine;
+          if (resolvedLine) next[targetTabId] = resolvedLine;
           else delete next[targetTabId];
           return next;
         });
@@ -2015,7 +2744,7 @@ export function AppShell({
             ? t("status.openedBackground", { name: fileName(path) })
             : result.mode === "sourceOnly"
               ? t("status.openedSource", { name: fileName(path) })
-              : t("status.opened", { name: fileName(path) }),
+              : "",
         );
         const containingWorkspace = workspaces
           .filter(
@@ -2047,15 +2776,104 @@ export function AppShell({
         );
       } catch (error) {
         if (requestIsCurrent()) {
-          setStatus(t("status.openFailed", { error: readableError(error) }));
+          const reason = readableError(error);
+          if (target.onOpenError) {
+            if (/no such file|os error 2\)|^missing /iu.test(reason)) {
+              target.onOpenError(
+                locale === "zh-CN"
+                  ? "找不到文件，请核对位置或选择其他结果。"
+                  : "File not found. Check its location or choose another result.",
+              );
+            } else if (/permission denied|access is denied/iu.test(reason)) {
+              target.onOpenError(
+                locale === "zh-CN"
+                  ? "没有读取权限，请检查文件权限后重试。"
+                  : "Access denied. Check read permissions and try again.",
+              );
+            } else target.onOpenError(t("status.openFailed", { error: reason }));
+          } else setStatus({ error: t("status.openFailed", { error: reason }) });
         }
       } finally {
         setBusy(false);
       }
     },
-    [adapter, commitAction, nextTabId, setEditorRevealForTab, t, workspaces],
+    [adapter, commitAction, locale, nextTabId, setEditorRevealForTab, t, workspaces],
   );
 
+  const selectOpenTab = useCallback(
+    (tabId: string) => {
+      const state = appStateRef.current;
+      const group = state.editorGroups.find((item) => item.tabIds.includes(tabId));
+      if (!group) return;
+      if (group.activeTabId !== tabId) {
+        scheduleTabView(state, group.id, tabId);
+        documentOpenRequestsRef.current.set(
+          group.id,
+          (documentOpenRequestsRef.current.get(group.id) ?? 0) + 1,
+        );
+      }
+      commitAction(activateTab(tabId));
+      setQuickOpenVisible(false);
+    },
+    [commitAction, scheduleTabView],
+  );
+  const draftsSearch = (query: string, sensitive: boolean) =>
+    searchDrafts(appStateRef.current, query, sensitive);
+  const openSearchMatch = (match: WorkspaceSearchMatch) => {
+    if (match.draftKey === undefined) {
+      void openDocument(match.path, "current", undefined, match.line, {
+        treePreview: true,
+        searchColumn: match.column,
+        searchHit: match,
+      });
+      return;
+    }
+    const state = appStateRef.current;
+    const session = state.sessions[match.path];
+    const tab = state.tabOrder
+      .map((id) => state.tabs[id])
+      .find((t) => t?.current.documentId === match.path);
+    const hit = session && resolveSearchHit(session.text, match);
+    if (!tab || !session || session.editorKey !== match.draftKey || !hit) {
+      setStatus({ error: t("status.searchStale") });
+      return;
+    }
+    selectOpenTab(tab.id);
+    commitAction(
+      navigateToView(
+        tab.id,
+        createViewState({
+          ...tab.current.view,
+          selectionFrom: hit.position,
+          selectionTo: hit.position,
+        }),
+      ),
+    );
+    setCodeTargetLines((current) => ({ ...current, [tab.id]: hit.line }));
+    setEditorRevealForTab(tab.id, {
+      documentId: session.id,
+      position: hit.position,
+      semanticPosition:
+        session.kind === "markdown"
+          ? semanticPositionFromMarkdown(session.text, hit.position)
+          : undefined,
+      focus: true,
+      requestId: revealCounter.current++,
+    });
+  };
+  const reopenClosed = useCallback(() => {
+    const entry = closedFiles.current.shift();
+    setHasClosedFiles(closedFiles.current.length > 0);
+    if (!entry) return;
+    const state = appStateRef.current;
+    const groupId = state.editorGroups.some((g) => g.id === entry.groupId)
+      ? entry.groupId
+      : undefined;
+    void openDocument(entry.path, "newForeground", undefined, undefined, {
+      groupId,
+      restoreView: entry.view,
+    });
+  }, [openDocument]);
   const associatedOpenDocumentRef = useRef(openDocument);
   useEffect(() => {
     associatedOpenDocumentRef.current = openDocument;
@@ -2083,9 +2901,11 @@ export function AppShell({
       })
       .catch((error) => {
         if (!disposed) {
-          setStatus(
-            translateRef.current("status.openFailed", { error: readableError(error) }),
-          );
+          setStatus({
+            error: translateRef.current("status.openFailed", {
+              error: readableError(error),
+            }),
+          });
         }
       });
 
@@ -2095,30 +2915,15 @@ export function AppShell({
     };
   }, [adapter]);
 
-  const openWorkspace = useCallback(async () => {
-    setBusy(true);
-    try {
-      const selection = await adapter.pickWorkspace();
-      if (!selection) {
-        setStatus(t("status.workspaceCancelled"));
-        return;
-      }
-      await addWorkspace(selection);
-      setRestoreIssues((current) =>
-        current.filter((item) => item.kind !== "workspace" || item.path !== selection.path),
-      );
-      setStatus(t("status.workspaceOpened", { name: selection.name }));
-    } catch (error) {
-      setStatus(t("status.workspaceFailed", { error: readableError(error) }));
-    } finally {
-      setBusy(false);
-    }
-  }, [adapter, addWorkspace, t]);
-
-  const reopenWorkspace = useCallback(
-    async (selection: WorkspaceSelection) => {
+  const openWorkspace = useCallback(
+    async (folder?: WorkspaceSelection) => {
       setBusy(true);
       try {
+        const selection = folder ?? (await adapter.pickWorkspace());
+        if (!selection) {
+          setStatus(t("status.workspaceCancelled"));
+          return false;
+        }
         await addWorkspace(selection);
         setRestoreIssues((current) =>
           current.filter(
@@ -2126,44 +2931,123 @@ export function AppShell({
           ),
         );
         setStatus(t("status.workspaceOpened", { name: selection.name }));
+        return true;
       } catch (error) {
-        setStatus(t("status.workspaceFailed", { error: readableError(error) }));
+        setStatus({ error: t("status.workspaceFailed", { error: readableError(error) }) });
+        return false;
       } finally {
         setBusy(false);
       }
     },
-    [addWorkspace, t],
+    [adapter, addWorkspace, t],
   );
 
-  const retryRestore = async (entry: RestoreNoticeEntry) => {
-    const key = `${entry.kind}:${entry.path}`;
+  const retryRestore = async (entry: RestoreNoticeEntry, relocate = false) => {
     if (
-      restorePendingRef.current.has(key) ||
+      restorePendingRef.current ||
       confirmationPendingRef.current ||
       imageSaveAsPendingRef.current ||
       hasImageReferenceDialog()
     )
       return;
-    restorePendingRef.current.add(key);
-    setRestorePending(
-      [...restorePendingRef.current].map((item) => item.slice(item.indexOf(":") + 1)),
-    );
+    restorePendingRef.current = true;
+    setRestorePending([entry.path]);
+    const request = ++recoveryRequest.current;
+    const current = () =>
+      request === recoveryRequest.current &&
+      !nativeCloseCommittedRef.current &&
+      !confirmationPendingRef.current &&
+      unresolvedRef.current.includes(entry);
     try {
-      if (entry.kind === "workspace")
-        await reopenWorkspace({ path: entry.path, name: fileName(entry.path) });
-      else
-        await openDocument(entry.path, "current", undefined, undefined, {
-          treePreview: true,
-        });
-    } finally {
-      restorePendingRef.current.delete(key);
-      setRestorePending(
-        [...restorePendingRef.current].map((item) => item.slice(item.indexOf(":") + 1)),
+      let paths: Map<string, string>;
+      let workspace: OpenWorkspaceState | undefined;
+      if (entry.kind === "workspace") {
+        const selection = relocate
+          ? await adapter.pickWorkspace()
+          : { path: entry.path, name: fileName(entry.path) };
+        if (!selection || !current()) return;
+        const nodes = await listWorkspaceFiles(selection.path);
+        if (!current()) return;
+        workspace = { selection, nodes };
+        paths = mappedWorkspaceFiles(
+          entry.path,
+          selection.path,
+          nodes,
+          restoreIssues.filter((i) => i.kind === "document").map((i) => i.path),
+        );
+      } else {
+        const target = relocate ? await adapter.pickDocument() : entry;
+        if (!target || !current()) return;
+        paths = new Map([[entry.path, target.path]]);
+      }
+      const files = new Map<string, EditableDocumentResult>();
+      const destinations = new Set<string>();
+      for (const [old, path] of paths) {
+        if (!current()) return;
+        try {
+          const file = await adapter.openDocument(path);
+          if (
+            file.status !== "editable" ||
+            (workspace && file.path !== path) ||
+            destinations.has(file.path)
+          )
+            continue;
+          const state = appStateRef.current;
+          if (
+            state.sessions[file.path]?.dirty ||
+            state.tabOrder.some((id) => state.tabs[id]?.current.path === file.path)
+          )
+            continue;
+          files.set(old, file);
+          destinations.add(file.path);
+        } catch {
+          /* Leave individual failed files available for retry. */
+        }
+      }
+      if (!current()) return;
+      const moved = new Map<string, string>();
+      if (initialSnapshot && files.size) {
+        const recovered = restoredState(initialSnapshot, files);
+        const before = appStateRef.current;
+        if (commitAction({ type: "session/recover", state: recovered }) !== before)
+          for (const [old, file] of files) moved.set(old, file.path);
+      }
+      if (workspace) {
+        const opened = workspace;
+        setWorkspaces((previous) => appendUniqueWorkspaces(previous, [opened]));
+        setWorkspaceHistory((previous) =>
+          rememberWorkspace(
+            {
+              ...previous,
+              recentWorkspaces: previous.recentWorkspaces.filter(
+                (item) => item.path !== entry.path,
+              ),
+            },
+            opened.selection,
+          ),
+        );
+        setStatus(t("status.workspaceOpened", { name: workspace.selection.name }));
+      } else if (!moved.size) {
+        setStatus({ error: t("status.recoveryUnavailable") });
+        return;
+      }
+      rememberRecovered(moved);
+      setRestoreIssues((previous) =>
+        previous.filter((item) =>
+          item.kind === "workspace" ? item !== entry : !moved.has(item.path),
+        ),
       );
+    } catch (error) {
+      if (current())
+        setStatus({ error: t("status.openFailed", { error: readableError(error) }) });
+    } finally {
+      restorePendingRef.current = false;
+      setRestorePending([]);
     }
   };
 
   const forgetRestore = (entry: RestoreNoticeEntry) => {
+    recoveryRequest.current++;
     if (confirmationPendingRef.current) return;
     setRestoreIssues((current) =>
       current.filter((item) => item.kind !== entry.kind || item.path !== entry.path),
@@ -2184,7 +3068,11 @@ export function AppShell({
   };
 
   const exportActiveDocument = useCallback(
-    async (format: ExportFormat, allowRemoteImages: boolean) => {
+    async (
+      format: ExportFormat,
+      allowRemoteImages: boolean,
+      extras?: readonly import("../../features/export/buildHtmlExport").ExportChapter[],
+    ) => {
       if (
         exportingRef.current ||
         confirmationPendingRef.current ||
@@ -2215,16 +3103,22 @@ export function AppShell({
       try {
         const { prepareShareableHtml } =
           await import("../../features/export/prepareShareableHtml");
-        const { html, images } = await prepareShareableHtml(text, {
-          title,
-          documentPath: isUntitledPath(path) ? undefined : path,
-        });
+        const { html, images } = await prepareShareableHtml(
+          text,
+          {
+            title,
+            pdf: format === "pdf",
+            documentPath: isUntitledPath(path) ? undefined : path,
+          },
+          extras,
+        );
         const latestState = appStateRef.current;
         // Closed clean sessions are just a cache, not open files. Keep the
         // captured source protected even if its tab closes during export setup.
         const excludedPaths = [
           ...new Set([
             path,
+            ...(extras ?? []).map((c) => c.documentPath),
             ...[...referencedDocumentIds(latestState)].map(
               (id) => latestState.sessions[id]?.path,
             ),
@@ -2273,6 +3167,17 @@ export function AppShell({
 
   const removeWorkspace = useCallback(
     (selection: WorkspaceSelection) => {
+      const scope = appStateRef.current.workspaceFocus;
+      if (
+        scope &&
+        [...composingEditors.current.values()].some((el) => isActiveEditorSurface(el))
+      )
+        return;
+      if (scope)
+        changeScope(
+          scope.root === selection.path ? null : scope.root,
+          workspacesRef.current.filter((item) => item.selection.path !== selection.path),
+        );
       closedWorkspaceRestorePathsRef.current.add(selection.path);
       workspaceVisibilityRequestsRef.current.set(
         selection.path,
@@ -2284,7 +3189,7 @@ export function AppShell({
       setWorkspaceHistory((current) => forgetOpenWorkspace(current, selection.path));
       setStatus(t("status.workspaceClosed", { name: selection.name }));
     },
-    [t],
+    [t, changeScope],
   );
 
   const newDocument = useCallback(
@@ -2293,6 +3198,18 @@ export function AppShell({
       groupId?: string,
       template?: DocumentTemplate,
     ) => {
+      if (
+        readingModeRef.current &&
+        template?.id !== "excerpt" &&
+        template?.id !== "local-version"
+      ) {
+        setStatus(
+          locale === "zh-CN"
+            ? "请切换到编辑模式再新建"
+            : "Switch to Edit to create a document",
+        );
+        return;
+      }
       const index = untitledCounter.current++;
       const extension = kind === "markdown" ? "md" : "txt";
       const baseName = locale === "zh-CN" ? `未命名-${index}` : `Untitled-${index}`;
@@ -2312,7 +3229,10 @@ export function AppShell({
             language: kind === "markdown" ? "markdown" : "text",
           },
           true,
-          createViewState({ editorMode: kind === "markdown" ? "visual" : "source" }),
+          createViewState({
+            editorMode:
+              kind === "markdown" && template?.id !== "local-version" ? "visual" : "source",
+          }),
           groupId,
         ),
       );
@@ -2323,23 +3243,39 @@ export function AppShell({
     [commitAction, locale, nextTabId, setEditorRevealForTab, t],
   );
 
-  const changeWorkspaceHiddenFiles = async (rootPath: string, showHidden: boolean) => {
-    const previous = getWorkspaceShowHidden(workspaceHistoryRef.current, rootPath);
-    const request = (workspaceVisibilityRequestsRef.current.get(rootPath) ?? 0) + 1;
-    workspaceVisibilityRequestsRef.current.set(rootPath, request);
-    const nextHistory = setWorkspaceShowHidden(
-      workspaceHistoryRef.current,
-      rootPath,
-      showHidden,
-    );
-    workspaceHistoryRef.current = nextHistory;
-    setWorkspaceHistory(nextHistory);
+  const changeWorkspaceView = async (
+    rootPath: string,
+    preference: { showHidden: boolean } | { mode: TreeMode },
+  ) => {
+    const previous = workspaceHistoryRef.current;
+    const mode = getWorkspaceTreeMode(previous, rootPath);
+    const hidden = getWorkspaceShowHidden(previous, rootPath);
+    const nextMode = "mode" in preference ? preference.mode : mode;
+    const nextHidden = "showHidden" in preference ? preference.showHidden : hidden;
+    if (mode === nextMode && hidden === nextHidden) return;
+    const next =
+      "mode" in preference
+        ? setWorkspaceTreeMode(previous, rootPath, nextMode)
+        : setWorkspaceShowHidden(previous, rootPath, nextHidden);
+    workspaceHistoryRef.current = next;
+    setWorkspaceHistory(next);
+    // Both text views use the same nodes. Keep code available for quick open,
+    // link resolution and session recovery even when the tree hides it.
+    if (hidden === nextHidden && mode !== "all" && nextMode !== "all") return;
+    const refresh = refreshWorkspaceFiles(rootPath);
+    const request = workspaceVisibilityRequestsRef.current.get(rootPath);
     try {
-      await refreshWorkspaceFiles(rootPath);
+      await refresh;
     } catch (error) {
       if (workspaceVisibilityRequestsRef.current.get(rootPath) !== request) return;
-      setWorkspaceHistory((current) => setWorkspaceShowHidden(current, rootPath, previous));
-      setStatus(t("status.openFailed", { error: readableError(error) }));
+      const current = workspaceHistoryRef.current;
+      const restored =
+        "mode" in preference
+          ? setWorkspaceTreeMode(current, rootPath, mode)
+          : setWorkspaceShowHidden(current, rootPath, hidden);
+      workspaceHistoryRef.current = restored;
+      setWorkspaceHistory(restored);
+      setStatus({ error: t("status.openFailed", { error: readableError(error) }) });
     }
   };
 
@@ -2354,7 +3290,7 @@ export function AppShell({
       }
       await openDocument(selection.path, "newForeground");
     } catch (error) {
-      setStatus(t("status.openFailed", { error: readableError(error) }));
+      setStatus({ error: t("status.openFailed", { error: readableError(error) }) });
     } finally {
       setBusy(false);
     }
@@ -2381,11 +3317,81 @@ export function AppShell({
         await adapter.revealInFileManager(path);
         setStatus(t("status.revealed", { name: fileName(path) }));
       } catch (error) {
-        setStatus(t("status.revealFailed", { error: readableError(error) }));
+        setStatus({ error: t("status.revealFailed", { error: readableError(error) }) });
       }
     },
     [adapter, t],
   );
+
+  const [attachmentHint, setAttachmentHint] = useState(false);
+  const hintTimer = useRef<number | undefined>(undefined);
+  const hintAttachment = useCallback((visible: boolean) => {
+    window.clearTimeout(hintTimer.current);
+    if (!visible) {
+      setAttachmentHint(false);
+      return;
+    }
+    // Give a double click time to complete without flashing the hint.
+    hintTimer.current = window.setTimeout(() => {
+      setAttachmentHint(true);
+      hintTimer.current = window.setTimeout(() => setAttachmentHint(false), 2200);
+    }, 300);
+  }, []);
+  useEffect(() => {
+    hintAttachment(false);
+    return () => window.clearTimeout(hintTimer.current);
+  }, [activeTab?.id, activeSession?.id, hintAttachment]);
+  const openTreeAttachment = async (rootPath: string, node: WorkspaceNode) => {
+    hintAttachment(false);
+    if (node.kind === "image" && !(node.path.startsWith("/") && node.path.includes("\\"))) {
+      // A filesystem path is literal, even if it contains #, % or ?.
+      const ref = node.path
+        .replaceAll("\\", "/")
+        .split("/")
+        .map((part, index) =>
+          index === 0 && /^[a-z]:$/iu.test(part) ? part : encodeURIComponent(part),
+        )
+        .join("/");
+      const image = imageReferenceFromLink(node.path, ref, node.name);
+      if (image) {
+        setVisual(image);
+        return;
+      }
+    }
+    if (node.kind === "office" && adapter.openWorkspaceAttachment) {
+      try {
+        await adapter.openWorkspaceAttachment(rootPath, node.path);
+      } catch (error) {
+        setStatus({ error: t("status.openFailed", { error: readableError(error) }) });
+      }
+      return;
+    }
+    await revealInFileManager(node.path);
+  };
+
+  const openFolderAsWorkspace = async (folder: WorkspaceSelection) => {
+    if (await openWorkspace(folder)) {
+      setSidebarMode("files");
+      setSidebarCollapsed(false);
+    }
+  };
+
+  const tabFileActions = (path: string) => {
+    const folder = containingFolder(path);
+    if (!folder) return [];
+    const reveal = { label: t(revealLocationKey()), run: () => revealInFileManager(path) };
+    if (workspaces.some(({ selection }) => pathIsAtOrBelow(path, selection.path))) {
+      return [reveal];
+    }
+    return [
+      reveal,
+      {
+        label: t("workspace.openContainingFolder"),
+        disabled: busy,
+        run: () => openFolderAsWorkspace(folder),
+      },
+    ];
+  };
 
   const copyPath = useCallback(
     async (path: string) => {
@@ -2393,21 +3399,50 @@ export function AppShell({
         await copyText(path);
         setStatus(t("status.pathCopied", { path }));
       } catch (error) {
-        setStatus(t("status.pathCopyFailed", { error: readableError(error) }));
+        setStatus({ error: t("status.pathCopyFailed", { error: readableError(error) }) });
       }
     },
     [t],
   );
 
   const createWorkspaceFile = useCallback(
-    async (owner: WorkspaceSelection, directoryPath: string, requestedFileName: string) => {
+    async (
+      owner: WorkspaceSelection,
+      directoryPath: string,
+      requestedFileName: string,
+      duplicate?: WorkspaceNode,
+    ) => {
+      const source = duplicate && appStateRef.current.sessions[duplicate.path];
+      if (duplicate) {
+        if (
+          !adapter.duplicateWorkspaceFile ||
+          source?.dirty ||
+          source?.externalChange ||
+          saveQueuesRef.current.size ||
+          renameInFlight.current
+        )
+          throw new Error(
+            locale === "zh-CN"
+              ? "请先保存文件并解决外部更改"
+              : "Save the file and resolve external changes first",
+          );
+        if (appStateRef.current.sessions[siblingPath(duplicate.path, requestedFileName)])
+          throw new Error(t("workspace.renameConflict"));
+      }
       setBusy(true);
       try {
-        const created = await adapter.createWorkspaceTextFile(
-          owner.path,
-          directoryPath,
-          requestedFileName,
-        );
+        const created = duplicate
+          ? await adapter.duplicateWorkspaceFile!(
+              owner.path,
+              duplicate.path,
+              requestedFileName,
+              source?.diskRevision,
+            )
+          : await adapter.createWorkspaceTextFile(
+              owner.path,
+              directoryPath,
+              requestedFileName,
+            );
         if (created.status === "blocked") {
           throw new Error(t("status.openFailedUtf8"));
         }
@@ -2440,7 +3475,11 @@ export function AppShell({
         setStatus(t("status.workspaceFileCreated", { name: fileName(created.path) }));
         void refreshWorkspaceFiles(owner.path).catch(() => undefined);
       } catch (error) {
-        setStatus(t("status.workspaceFileCreateFailed", { error: readableError(error) }));
+        setStatus({
+          error: t("status.workspaceFileCreateFailed", { error: readableError(error) }),
+        });
+        if (duplicate && (error as { code?: string })?.code === "alreadyExists")
+          throw new Error(t("workspace.renameConflict"));
         throw error;
       } finally {
         setBusy(false);
@@ -2449,6 +3488,7 @@ export function AppShell({
     [
       activateWorkspace,
       adapter,
+      locale,
       refreshWorkspaceFiles,
       nextTabId,
       setEditorRevealForTab,
@@ -2467,7 +3507,9 @@ export function AppShell({
         // The folder already exists even if a subsequent tree refresh fails.
         void refreshWorkspaceFiles(owner.path).catch(() => undefined);
       } catch (error) {
-        setStatus(t("status.workspaceFolderCreateFailed", { error: readableError(error) }));
+        setStatus({
+          error: t("status.workspaceFolderCreateFailed", { error: readableError(error) }),
+        });
         throw error;
       } finally {
         setBusy(false);
@@ -2485,6 +3527,249 @@ export function AppShell({
     const nextGeneration = (autoSaveGenerationsRef.current.get(documentId) ?? 0) + 1;
     autoSaveGenerationsRef.current.set(documentId, nextGeneration);
   }, []);
+
+  const renameWorkspaceEntry = async (
+    owner: WorkspaceSelection,
+    node: WorkspaceNode,
+    name: string,
+    destinationFolder?: string,
+  ) => {
+    const from = node.path;
+    const to = destinationFolder
+      ? destinationFolder.replace(/[/\\]$/u, "") +
+        (from.includes("\\") && !from.startsWith("/") ? "\\" : "/") +
+        node.name
+      : siblingPath(from, name);
+    const moveReady = () => {
+      const current = appStateRef.current.sessions[from];
+      const roots = workspacesRef.current;
+      return (
+        !!adapter.moveWorkspaceMarkdown &&
+        node.kind === "markdown" &&
+        !readingModeRef.current &&
+        !current?.dirty &&
+        !current?.externalChange &&
+        !isActiveEditorSurface(composingEditors.current.get(from)) &&
+        !appStateRef.current.sessions[to] &&
+        roots.some((w) => w.selection.path === owner.path) &&
+        !roots.some(
+          (w) =>
+            w.selection.path !== owner.path &&
+            pathIsAtOrBelow(w.selection.path, owner.path) &&
+            (pathIsAtOrBelow(to, w.selection.path) ||
+              pathIsAtOrBelow(from, w.selection.path)),
+        )
+      );
+    };
+    if (destinationFolder && !moveReady())
+      throw new Error(
+        locale === "zh-CN"
+          ? "请先保存，确认目标在同一工作区且没有冲突"
+          : "Save first and check the destination workspace and conflicts",
+      );
+    const directory = node.kind === "directory";
+    const extension = (value: string) => value.slice(value.lastIndexOf(".")).toLowerCase();
+    const compatible =
+      extension(name) === extension(node.name) ||
+      (node.kind === "markdown" && /\.(md|markdown)$/iu.test(name));
+    if (
+      !name.trim() ||
+      name === "." ||
+      name === ".." ||
+      /[/\\:\0]/u.test(name) ||
+      (!directory && !compatible)
+    )
+      throw new Error(t("workspace.renameInvalid"));
+    if (from === to) return from;
+    if (workspacesRef.current.some((item) => pathIsAtOrBelow(item.selection.path, from)))
+      throw new Error(t("workspace.renameRoot"));
+    const sessions = Object.values(appStateRef.current.sessions);
+    if (
+      sessions.some(
+        (session) =>
+          pathIsAtOrBelow(session.path, to) && !pathIsAtOrBelow(session.path, from),
+      )
+    )
+      throw new Error(t("workspace.renameConflict"));
+    const affected = sessions.filter((session) => pathIsAtOrBelow(session.path, from));
+    if (
+      !adapter.renameWorkspaceEntry ||
+      busy ||
+      confirmationPendingRef.current ||
+      imageSaveAsPendingRef.current ||
+      renameInFlight.current ||
+      saveQueuesRef.current.size ||
+      affected.some((session) => session.externalChange)
+    )
+      throw new Error(t("workspace.renameBusy"));
+
+    renameInFlight.current = true;
+    renameGeneration.current++;
+    recoveryRequest.current++;
+    restoreCancelledRef.current = true;
+    setBusy(true);
+    const controller = new AbortController();
+    let showFailures = false;
+    try {
+      const scanning = window.setTimeout(
+        () => setRenamePrompt({ phase: "scanning", cancel: () => controller.abort() }),
+        180,
+      );
+      const plan = await planReferences(
+        adapter,
+        workspacesRef.current,
+        appStateRef.current,
+        from,
+        to,
+        directory,
+        controller.signal,
+      )
+        .catch(() => ({ files: [], skipped: 1, sourceRevision: undefined }))
+        .finally(() => window.clearTimeout(scanning));
+      if (controller.signal.aborted) return from;
+      let selected: ReferenceFile[] = [];
+      if (destinationFolder && !plan.sourceRevision)
+        throw new Error(
+          locale === "zh-CN"
+            ? "未能核对原文件版本或文件过大，未移动"
+            : "Cannot verify the source revision or file is too large",
+        );
+      if (destinationFolder || plan.files.length || plan.skipped) {
+        const choice = await new Promise<ReferenceFile[] | null>((resolve) =>
+          setRenamePrompt({
+            phase: "review",
+            name: destinationFolder
+              ? to.slice(owner.path.length).replace(/^[/\\]/u, "")
+              : name,
+            moveFrom: destinationFolder ? node.relativePath : undefined,
+            plan,
+            resolve,
+          }),
+        );
+        if (!choice) return from;
+        selected = choice;
+        setRenamePrompt(
+          selected.length || destinationFolder
+            ? {
+                phase: "saving",
+                moved: !!destinationFolder,
+                rebasing: destinationFolder
+                  ? selected.find((file) => file.path === from)
+                  : undefined,
+              }
+            : null,
+        );
+      }
+      if (
+        saveQueuesRef.current.size ||
+        affected.some((s) => appStateRef.current.sessions[s.id]?.externalChange)
+      )
+        throw new Error(t("workspace.renameBusy"));
+      if (destinationFolder && !moveReady()) throw new Error(t("workspace.renameBusy"));
+      const result = destinationFolder
+        ? await adapter.moveWorkspaceMarkdown!(
+            owner.path,
+            from,
+            destinationFolder,
+            plan.sourceRevision!,
+          )
+        : await adapter.renameWorkspaceEntry(
+            owner.path,
+            from,
+            name,
+            directory,
+            appStateRef.current.sessions[from]?.diskRevision ??
+              selected.find((file) => file.path === from)?.revision,
+          );
+      for (const session of affected) invalidateScheduledAutoSave(session.id);
+      const destination = result.path;
+      commitAction({
+        type: "workspace/rename",
+        from,
+        to: destination,
+        diskRevision: result.diskRevision ?? undefined,
+      });
+      setWorkspaceHistory((current) => renamedHistory(current, from, destination));
+      moveLayouts(from, destination);
+      setSaveFailure((current) =>
+        current
+          ? {
+              ...current,
+              documentId: pathAfterRename(current.documentId, from, destination),
+            }
+          : null,
+      );
+      setMarks((current) =>
+        current.map((m) => ({ ...m, path: pathAfterRename(m.path, from, destination) })),
+      );
+      closedFiles.current = closedFiles.current.map((entry) => ({
+        ...entry,
+        path: pathAfterRename(entry.path, from, destination),
+      }));
+      setFavorites((current) => [
+        ...new Set(current.map((path) => pathAfterRename(path, from, destination))),
+      ]);
+      closeLocalPreview();
+      if (!destinationFolder)
+        setWorkspaces((current) =>
+          current.map((item) => ({
+            ...item,
+            nodes: renamedNodes(item.nodes, from, destination),
+          })),
+        );
+      for (const item of workspacesRef.current) {
+        if (pathIsAtOrBelow(from, item.selection.path))
+          void refreshWorkspaceFiles(item.selection.path).catch(() => undefined);
+      }
+      if (selected.length) {
+        const failures = await updateReferences(
+          adapter,
+          selected,
+          from,
+          result,
+          () => appStateRef.current,
+          commitAction,
+        ).catch(() => selected.map((file) => file.label));
+        if (failures.length) {
+          showFailures = true;
+          setRenamePrompt({
+            phase: "failed",
+            moved: !!destinationFolder,
+            paths: failures,
+            close: () => setRenamePrompt(null),
+          });
+          setStatus(
+            destinationFolder
+              ? locale === "zh-CN"
+                ? "已移动，部分链接未更新"
+                : "Some links were not updated"
+              : t("refs.failed"),
+          );
+        } else if (!destinationFolder)
+          setStatus(t("refs.done", { name, count: selected.length }));
+      } else if (!destinationFolder) setStatus(t("workspace.renamed", { name }));
+      if (destinationFolder && !showFailures)
+        setStatus((locale === "zh-CN" ? "已移至 " : "Moved to ") + destination);
+      return destination;
+    } catch (error) {
+      const code =
+        error && typeof error === "object" && "code" in error ? error.code : undefined;
+      const message =
+        code === "alreadyExists"
+          ? t("workspace.renameConflict")
+          : code === "invalidEntry"
+            ? t("workspace.renameInvalid")
+            : code === "externalChange"
+              ? t("workspace.renameBusy")
+              : readableError(error);
+      setStatus(message);
+      throw new Error(message);
+    } finally {
+      if (!showFailures) setRenamePrompt(null);
+      renameInFlight.current = false;
+      setBusy(false);
+    }
+  };
 
   const requestWorkspaceDelete = useCallback(
     (owner: WorkspaceSelection, node: WorkspaceNode) => {
@@ -2517,6 +3802,13 @@ export function AppShell({
     setBusy(true);
     try {
       await adapter.moveWorkspaceEntryToTrash(pending.owner.path, pending.node.path);
+      setMarks((current) =>
+        current.filter((m) => !pathIsAtOrBelow(m.path, pending.node.path)),
+      );
+      closedFiles.current = closedFiles.current.filter(
+        (entry) => !pathIsAtOrBelow(entry.path, pending.node.path),
+      );
+      setHasClosedFiles(closedFiles.current.length > 0);
       for (const documentId of pending.affectedDocumentIds) {
         invalidateScheduledAutoSave(documentId);
       }
@@ -2555,12 +3847,7 @@ export function AppShell({
         ),
       );
       try {
-        const nodes = await listWorkspaceFiles(pending.owner.path);
-        setWorkspaces((current) =>
-          current.map((item) =>
-            item.selection.path === pending.owner.path ? { ...item, nodes } : item,
-          ),
-        );
+        await refreshWorkspaceFiles(pending.owner.path);
       } catch {
         // The item is already in Trash; keep the local tree update if refresh fails.
       }
@@ -2581,7 +3868,7 @@ export function AppShell({
     adapter,
     busy,
     invalidateScheduledAutoSave,
-    listWorkspaceFiles,
+    refreshWorkspaceFiles,
     pendingWorkspaceDelete,
     t,
   ]);
@@ -2642,7 +3929,9 @@ export function AppShell({
                   pathIsAtOrBelow(selection.path, path),
               ),
           );
-          await Promise.all(
+          // The metadata check is independent of directory enumeration.
+          // Keep at most one batch of each in flight even on slow volumes.
+          const refreshTrees = Promise.all(
             affected.map(async ({ selection }) => {
               const refresh = refreshWorkspaceFiles(selection.path);
               const request = workspaceVisibilityRequestsRef.current.get(selection.path);
@@ -2678,7 +3967,11 @@ export function AppShell({
               commit: (action) => {
                 if (!sync.disposed) commitAction(action);
               },
-              isSaving: (id) => sync.disposed || saveQueuesRef.current.has(id),
+              isSaving: (id) =>
+                sync.disposed ||
+                renameInFlight.current ||
+                saveQueuesRef.current.has(id) ||
+                isActiveEditorSurface(composingEditors.current.get(id)),
               onNotice: (session, kind) => {
                 if (!sync.disposed)
                   setStatus(
@@ -2693,6 +3986,8 @@ export function AppShell({
             });
           } catch {
             if (!sync.disposed) setStatus(translateRef.current("external.watchFailed"));
+          } finally {
+            await refreshTrees;
           }
         }
       } finally {
@@ -2723,7 +4018,11 @@ export function AppShell({
         return false;
       commitAction(markDocumentExternalChange(documentId, { status: "modified" }));
       setStatus(t("external.changedStatus", { name: fileName(documentId) }));
-      void synchronizeFileSystem([]);
+      // The caller can observe a rejected save before its queue tail has
+      // been removed. Inspect afterwards or isSaving will skip the conflict.
+      const tail = saveQueuesRef.current.get(documentId);
+      if (tail) void tail.then(() => synchronizeFileSystem([]));
+      else void synchronizeFileSystem([]);
       return true;
     },
     [commitAction, synchronizeFileSystem, t],
@@ -2731,6 +4030,7 @@ export function AppShell({
 
   const saveActiveDocument = useCallback(
     async (forceSaveAs = false, targetDocumentId?: string) => {
+      if (renameInFlight.current) return;
       const currentState = appStateRef.current;
       const tab = selectActiveTab(currentState);
       const session = targetDocumentId
@@ -2740,7 +4040,13 @@ export function AppShell({
           : undefined;
       if (!session) return;
 
-      if (readingModeRef.current && !session.dirty && !forceSaveAs) return;
+      if (
+        !session.dirty &&
+        !forceSaveAs &&
+        (readingModeRef.current ||
+          (!isUntitledPath(session.path) && !saveQueuesRef.current.has(session.id)))
+      )
+        return;
 
       if (!forceSaveAs && session.externalChange) {
         setStatus(t("external.changedStatus", { name: fileName(session.path) }));
@@ -2827,10 +4133,13 @@ export function AppShell({
           if (!stillOwned(appStateRef.current)) return;
           const latest = appStateRef.current.sessions[session.id];
           if (!latest || latest.externalChange) throw { code: "externalChange" };
+          if ((latest.dirty ? latest.savedText : latest.text) === savedText) return;
           const saved =
             latest.diskRevision === undefined
               ? await adapter.saveDocument(session.path, savedText)
               : await adapter.saveDocument(session.path, savedText, latest.diskRevision);
+          if (adapter.kind === "tauri")
+            void rememberPrevious(latest).catch(() => setVersionWarning(true));
           if (stillOwned(appStateRef.current))
             commitAction(
               markDocumentSaved(session.id, savedText, Date.now(), saved.diskRevision),
@@ -2859,6 +4168,7 @@ export function AppShell({
 
   const autoSaveDocument = useCallback(
     async (documentId: string, expectedText: string, generation: number) => {
+      if (renameInFlight.current) return;
       const stillOwned = captureDocumentOwnership(appStateRef.current, documentId);
       const session = appStateRef.current.sessions[documentId];
       if (
@@ -2888,6 +4198,8 @@ export function AppShell({
             latest.diskRevision === undefined
               ? await adapter.saveDocument(latest.path, expectedText)
               : await adapter.saveDocument(latest.path, expectedText, latest.diskRevision);
+          if (adapter.kind === "tauri")
+            void rememberPrevious(latest).catch(() => setVersionWarning(true));
           if (stillOwned(appStateRef.current))
             commitAction(
               markDocumentSaved(session.id, expectedText, Date.now(), result.diskRevision),
@@ -2996,9 +4308,17 @@ export function AppShell({
     ],
   );
 
-  useEffect(() => {
+  const syncAutoSave = useCallback(() => {
     const timers = autoSaveTimersRef.current;
-    if (settings.autoSaveMode !== "afterDelay") {
+    const composing = composingEditors.current;
+    for (const [id, target] of composing) {
+      if (
+        !isActiveEditorSurface(target) ||
+        target.closest<HTMLElement>(".external-document-view")?.dataset.session !== id
+      )
+        composing.delete(id);
+    }
+    if (settings.autoSaveMode !== "afterDelay" || renameInFlight.current) {
       const documentIds = new Set([
         ...timers.keys(),
         ...autoSaveGenerationsRef.current.keys(),
@@ -3007,12 +4327,18 @@ export function AppShell({
       return;
     }
 
-    const referenced = referencedDocumentIds(appState);
+    const state = appStateRef.current;
+    const referenced = referencedDocumentIds(state);
     const eligible = new Set<string>();
     const delayMs = settings.autoSaveDelaySeconds * 1000;
     for (const documentId of referenced) {
-      const session = appState.sessions[documentId];
-      if (!session?.dirty || session.externalChange || isUntitledPath(session.path))
+      const session = state.sessions[documentId];
+      if (
+        !session?.dirty ||
+        composing.has(documentId) ||
+        session.externalChange ||
+        isUntitledPath(session.path)
+      )
         continue;
       eligible.add(documentId);
       const existing = timers.get(documentId);
@@ -3036,12 +4362,12 @@ export function AppShell({
       invalidateScheduledAutoSave(documentId);
     }
   }, [
-    appState,
     autoSaveDocument,
     invalidateScheduledAutoSave,
     settings.autoSaveDelaySeconds,
     settings.autoSaveMode,
   ]);
+  useEffect(syncAutoSave, [appState, busy, syncAutoSave]);
 
   useEffect(
     () => () => {
@@ -3060,6 +4386,10 @@ export function AppShell({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
+      if (contextMenu.open) return;
+      // Plain typing never runs a window command. Avoid searching a long
+      // editor's DOM for modals on every unmodified key.
+      if (event.key !== "Escape" && !event.metaKey && !event.ctrlKey) return;
       if (
         confirmationPendingRef.current ||
         imageSaveAsPendingRef.current ||
@@ -3075,14 +4405,48 @@ export function AppShell({
         return;
       }
       if (event.key === "Escape") {
+        if (workspaceTrigger.current?.getAttribute("aria-expanded") === "true") {
+          setWorkspaceMenuVisible(false);
+          workspaceTrigger.current.focus({ preventScroll: true });
+          event.preventDefault();
+          return;
+        }
+        // The quick-open input restores its invoker without moving the document.
         if (
+          quickOpenVisible &&
           event.target instanceof Element &&
-          event.target.closest(".export-menu__submenu")
+          event.target.closest(".quick-open")
         )
           return;
+        if (event.target instanceof Element && event.target.closest(".menu-branch__items"))
+          return;
+        if (
+          event.target instanceof HTMLInputElement &&
+          event.target.closest(".more-filter") &&
+          event.target.value
+        )
+          return;
+        if (moreActionsButtonRef.current?.getAttribute("aria-expanded") === "true") {
+          const expanded =
+            moreActionsButtonRef.current.parentElement?.querySelector<HTMLButtonElement>(
+              '.menu-branch > button[aria-expanded="true"]',
+            );
+          if (expanded) {
+            event.preventDefault();
+            expanded.click();
+            expanded.focus({ preventScroll: true });
+            return;
+          }
+          setMoreMenuVisible(false);
+          moreActionsButtonRef.current.focus({ preventScroll: true });
+          event.preventDefault();
+          return;
+        }
         if (
           focusMode &&
-          !document.querySelector('[aria-modal="true"], .page-find, [role="menu"]') &&
+          !document.querySelector(
+            '[aria-modal="true"], .page-find:not([data-parked-visual] *), [role="menu"]',
+          ) &&
           !quickOpenVisible &&
           !localPreview
         )
@@ -3094,6 +4458,17 @@ export function AppShell({
       }
       // Dialogs own their keyboard, including shortcut recording fields.
       if (document.querySelector('[aria-modal="true"]') || quickOpenVisible) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(".more-actions-panel") &&
+        hasPlatformModifier(event) &&
+        !event.altKey &&
+        (event.shiftKey
+          ? ["t", "f", "o", "s"]
+          : ["k", "o", "f", ",", "/", "s", "n"]
+        ).includes(event.key.toLowerCase())
+      )
+        setMoreMenuVisible(false);
       if (matchesShortcut(event, "Mod+Shift+Enter")) {
         event.preventDefault();
         setFocusMode((current) => !current);
@@ -3103,6 +4478,11 @@ export function AppShell({
         return;
       }
       if (!hasPlatformModifier(event) || event.altKey) return;
+      if (event.shiftKey && event.key.toLowerCase() === "t") {
+        event.preventDefault();
+        if (!event.repeat) reopenClosed();
+        return;
+      }
       if (event.key.toLowerCase() === "f") {
         event.preventDefault();
         event.stopPropagation();
@@ -3114,7 +4494,31 @@ export function AppShell({
       }
       if (event.key.toLowerCase() === "s") {
         event.preventDefault();
-        void saveActiveDocument(event.shiftKey);
+        const tab = selectActiveTab(appStateRef.current);
+        if (
+          tab &&
+          event.target instanceof Element &&
+          event.target.closest(".ProseMirror,.cm-content")
+        ) {
+          // This capture listener runs before ProseMirror flushes pending
+          // native DOM input on keydown. Let that transaction reach the session
+          // before checking dirty, without retargeting a newly selected tab.
+          const id = tab.current.documentId;
+          const instance = appStateRef.current.sessions[id]?.editorKey;
+          queueMicrotask(() => {
+            const state = appStateRef.current;
+            const current = selectActiveTab(state);
+            if (
+              current?.id === tab.id &&
+              current.current.documentId === id &&
+              state.sessions[id]?.editorKey === instance &&
+              !isActiveEditorSurface(composingEditors.current.get(id)) &&
+              !nativeCloseCommittedRef.current &&
+              !confirmationPendingRef.current
+            )
+              void saveActiveDocument(event.shiftKey, id);
+          });
+        } else void saveActiveDocument(event.shiftKey);
       }
       if (!event.shiftKey && event.key.toLowerCase() === "n") {
         event.preventDefault();
@@ -3127,12 +4531,17 @@ export function AppShell({
       }
       if (!event.shiftKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        if (workspaces.length > 0) setQuickOpenVisible(true);
+        if (
+          workspaces.length > 0 ||
+          appStateRef.current.tabOrder.length ||
+          workspaceHistoryRef.current.recentFiles.length
+        )
+          openGlobalQuick();
         else void openWorkspace();
       }
       if (!event.shiftKey && event.key === ",") {
         event.preventDefault();
-        setSettingsVisible(true);
+        setSettingsPage("default");
       }
       if (!event.shiftKey && event.key === "/" && activeTab) {
         event.preventDefault();
@@ -3158,10 +4567,13 @@ export function AppShell({
     return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
   }, [
     activeTab,
+    contextMenu.open,
     focusMode,
     localPreview,
     closeContextMenu,
     closeLocalPreview,
+    openGlobalQuick,
+    reopenClosed,
     findInActivePage,
     showWorkspaceSearch,
     settingsVisible,
@@ -3199,6 +4611,34 @@ export function AppShell({
     [t],
   );
 
+  const toggleTabLock = (id: string) => {
+    const tab = appStateRef.current.tabs[id];
+    if (!tab || isActiveEditorSurface(composingEditors.current.get(tab.current.documentId)))
+      return;
+    const next = new Set(locksRef.current);
+    if (!next.delete(id)) {
+      next.add(id);
+      if (tab.preview) commitAction(keepTabOpen(id));
+      imagePasteRequestsRef.current.delete(id);
+      setImageInsertRequests((current) => {
+        const copy = { ...current };
+        delete copy[id];
+        return copy;
+      });
+    }
+    locksRef.current = next;
+    setLocks(next);
+    closeContextMenu();
+    setStatus(
+      next.has(id)
+        ? zh
+          ? "仅此标签只读"
+          : "Only this tab is locked"
+        : zh
+          ? "已解除标签只读"
+          : "Tab unlocked",
+    );
+  };
   const switchReadingMode = (next: boolean) => {
     if (readingModeRef.current === next) return;
     readingModeRef.current = next;
@@ -3268,7 +4708,7 @@ export function AppShell({
             break;
           }
           case "app.settings":
-            setSettingsVisible(true);
+            setSettingsPage("default");
             break;
           case "view.toggleSource": {
             const state = appStateRef.current;
@@ -3330,9 +4770,28 @@ export function AppShell({
       if (state.tabOrder.length === 1) {
         setStatus(t("status.ready"));
       }
-      commitAction(closeTabAction(tabId));
+      const group = state.editorGroups.find((item) => item.activeTabId === tabId);
+      const closed = state.tabs[tabId]?.current;
+      const next = commitAction(closeTabAction(tabId));
+      if (closed && !next.tabs[tabId] && !isUntitledPath(closed.path)) {
+        setHasClosedFiles(true);
+        closedFiles.current.unshift({
+          path: closed.path,
+          view: { ...closed.view },
+          groupId: selectTabGroupId(state, tabId) ?? undefined,
+        });
+        closedFiles.current.length = Math.min(closedFiles.current.length, 20);
+      }
+      if (group) {
+        const target = next.editorGroups.find((item) => item.id === group.id)?.activeTabId;
+        if (target) scheduleTabView(next, group.id, target);
+        else if (lastTabSwitch.current.groupId === group.id) {
+          lastTabSwitch.current = { groupId: "", at: -Infinity };
+          setPendingTab(null);
+        }
+      }
     },
-    [closeLocalPreview, commitAction, setEditorRevealForTab, t],
+    [closeLocalPreview, commitAction, scheduleTabView, setEditorRevealForTab, t],
   );
 
   const finishCloseRequest = useCallback(
@@ -3346,15 +4805,34 @@ export function AppShell({
   );
 
   const requestTabClose = useCallback(
-    (tabIds: readonly string[]) => {
-      if (confirmationPendingRef.current || closeSaveRunningRef.current) return;
+    function closeTabs(tabIds: readonly string[]) {
+      if (
+        renameInFlight.current ||
+        confirmationPendingRef.current ||
+        closeSaveRunningRef.current
+      )
+        return;
       const request: PendingCloseRequest = {
         kind: "tabs",
         tabIds,
         discardedTexts: new Map(),
       };
       setCloseSaveError(null);
-      if (closingDirtyDocumentIds(appStateRef.current, request).length > 0) {
+      const state = appStateRef.current;
+      const pending = pendingCleanWrites(state, tabIds, saveQueuesRef.current);
+      if (pending.length) {
+        void Promise.all(pending).then(() => {
+          if (
+            !externalSyncRef.current.disposed &&
+            tabIds.every(
+              (id) =>
+                appStateRef.current.tabs[id]?.current.documentId ===
+                state.tabs[id]?.current.documentId,
+            )
+          )
+            closeTabs(tabIds);
+        });
+      } else if (closingDirtyDocumentIds(state, request).length) {
         setPendingCloseRequest(request);
       } else finishCloseRequest(request);
     },
@@ -3482,7 +4960,7 @@ export function AppShell({
     const result = await adapter.openDocument(preview.path);
     if (sidePreviewRequestRef.current !== requestId || !requestIsCurrent()) return;
     if (result.status !== "editable") {
-      setStatus(t("status.openFailed", { error: t("preview.unavailable") }));
+      setStatus({ error: t("status.openFailed", { error: t("preview.unavailable") }) });
       return;
     }
     const next = commitAction({
@@ -3522,7 +5000,7 @@ export function AppShell({
       await showCodeInRightGroup(preview, requestId, sourceGroupId, requestIsCurrent);
     } catch (error) {
       if (sidePreviewRequestRef.current === requestId && requestIsCurrent())
-        setStatus(t("status.openFailed", { error: readableError(error) }));
+        setStatus({ error: t("status.openFailed", { error: readableError(error) }) });
     } finally {
       if (sidePreviewRequestRef.current === requestId) setBusy(false);
     }
@@ -3544,7 +5022,7 @@ export function AppShell({
       await showCodeInRightGroup(preview, requestId, sourceGroupId, requestIsCurrent);
     } catch (error) {
       if (sidePreviewRequestRef.current === requestId && requestIsCurrent())
-        setStatus(t("status.openFailed", { error: readableError(error) }));
+        setStatus({ error: t("status.openFailed", { error: readableError(error) }) });
     } finally {
       if (sidePreviewRequestRef.current === requestId) setBusy(false);
     }
@@ -3671,7 +5149,9 @@ export function AppShell({
           }
           setStatus(t("status.externalOpened"));
         } catch (error) {
-          setStatus(t("status.externalOpenFailed", { error: readableError(error) }));
+          setStatus({
+            error: t("status.externalOpenFailed", { error: readableError(error) }),
+          });
         }
       })();
     } else {
@@ -3693,7 +5173,7 @@ export function AppShell({
           );
         }
       } else {
-        setStatus(t("status.linkNotFound", { target }));
+        setStatus({ error: t("status.linkNotFound", { target }) });
       }
     }
   };
@@ -3709,6 +5189,7 @@ export function AppShell({
       const session = tab ? selectCurrentSession(state, tab.id) : undefined;
       if (
         readingModeRef.current ||
+        locksRef.current.has(tabId) ||
         !tab ||
         !session ||
         session.kind !== "markdown" ||
@@ -3729,8 +5210,10 @@ export function AppShell({
         const latestSession = latest.sessions[documentPath];
         return (
           !readingModeRef.current &&
+          !locksRef.current.has(tabId) &&
           imagePasteMountedRef.current &&
           imagePasteRequestsRef.current.get(tabId) === request &&
+          latest.editorGroups.some((group) => group.activeTabId === tabId) &&
           !nativeCloseCommittedRef.current &&
           latestTab?.current.documentId === documentPath &&
           latestTab.current.view.editorMode === originalMode &&
@@ -3740,12 +5223,25 @@ export function AppShell({
         );
       };
 
+      pendingImageWrites.current++;
       try {
+        const localPaths =
+          typeof kind === "object"
+            ? await adapter.selectLocalImages?.(locale, kind.droppedNames)
+            : undefined;
+        if (typeof kind === "object") {
+          if (!localPaths) throw { code: "desktopOnly" };
+          if (!localPaths.length || !stillCurrent()) return "";
+        }
         if (needsSaveAs) {
           imageSaveAsPendingRef.current = true;
           let savedPath: string | undefined;
           try {
-            if (adapter.hasClipboardImage && !(await adapter.hasClipboardImage())) {
+            if (
+              !localPaths &&
+              adapter.hasClipboardImage &&
+              !(await adapter.hasClipboardImage())
+            ) {
               if (kind === "native-fallback") return "";
               throw { code: "clipboardNoImage" };
             }
@@ -3758,20 +5254,56 @@ export function AppShell({
           documentPath = savedPath;
         }
         if (!stillCurrent()) return "";
+        let markdown: string;
         const owner = workspacesRef.current
           .filter((item) => pathIsAtOrBelow(documentPath, item.selection.path))
           .sort(
             (left, right) => right.selection.path.length - left.selection.path.length,
           )[0];
-        const directoryPath = owner
-          ? getWorkspaceImageDirectory(workspaceHistoryRef.current, owner.selection.path)
-          : null;
-        const saved = directoryPath
-          ? await adapter.saveClipboardImage(documentPath, directoryPath)
-          : await adapter.saveClipboardImage(documentPath);
-        if (!stillCurrent()) return "";
-        const markdown = `![](${saved.markdownUri})`;
-        setStatus(t("status.screenshotSaved", { path: saved.path }));
+        const directoryPath =
+          (owner
+            ? getWorkspaceImageDirectory(workspaceHistoryRef.current, owner.selection.path)
+            : null) ?? null;
+        if (localPaths) {
+          markdown = localPaths
+            .map((path) => `![](${relativeLink(documentPath, path)})`)
+            .join("\n\n");
+          if (adapter.collectLocalImages) {
+            const preview = await adapter
+              .collectLocalImages(documentPath, directoryPath, localPaths)
+              .catch(() => undefined);
+            if (!stillCurrent()) return "";
+            const choice = await new Promise<"link" | "copy" | "cancel">((resolve) => {
+              setImageChoice({
+                uris: preview,
+                names: localPaths.map(fileName),
+                directory: directoryPath ?? documentPath.replace(/[/\\][^/\\]+$/u, ""),
+                finish: (decision) => {
+                  setImageChoice(null);
+                  resolve(decision);
+                },
+              });
+            });
+            if (!stillCurrent() || choice === "cancel") return "";
+            if (choice === "copy" && preview) {
+              const copied = await adapter.collectLocalImages(
+                documentPath,
+                directoryPath,
+                localPaths,
+                preview,
+              );
+              if (!stillCurrent()) return "";
+              markdown = copied.map((uri) => "![](" + uri + ")").join("\n\n");
+            }
+          }
+        } else {
+          const saved = directoryPath
+            ? await adapter.saveClipboardImage(documentPath, directoryPath)
+            : await adapter.saveClipboardImage(documentPath);
+          if (!stillCurrent()) return "";
+          markdown = `![](${saved.markdownUri})`;
+          setStatus(t("status.screenshotSaved", { path: saved.path }));
+        }
         if (needsSaveAs) {
           // Save As remounts the editor with its new path. Let that surface apply
           // the insertion as a normal undoable transaction, never edit raw text here.
@@ -3799,16 +5331,32 @@ export function AppShell({
         )
           return "";
         if (!stillCurrent()) return "";
-        const message = clipboardImageError(error, t);
+        const message =
+          typeof kind === "object" &&
+          adapter.collectLocalImages &&
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          (error.code === "imageConflict" || error.code === "io")
+            ? locale === "zh-CN"
+              ? "图片收纳失败，未插入链接。请检查目标目录和重名文件，已完成的副本会保留。"
+              : "No links inserted. Check the folder and conflicts. Completed copies are retained."
+            : typeof kind === "object"
+              ? locale === "zh-CN"
+                ? "请选择至多 32 张本地图片。拖入失败时可用右键插入。"
+                : "Choose up to 32 local images. If dropping fails, use the context menu."
+              : clipboardImageError(error, t);
         // The original untitled surface no longer exists after Save As.
         if (needsSaveAs) {
           setImagePasteFailure({ tabId, documentId: documentPath, error: message });
           return "";
         }
         throw new Error(message);
+      } finally {
+        pendingImageWrites.current--;
       }
     },
-    [adapter, saveActiveDocument, t],
+    [adapter, locale, saveActiveDocument, t],
   );
 
   const activeSaveFailure =
@@ -3826,7 +5374,19 @@ export function AppShell({
       ? t("export.failed", { error: exportFailure.error })
       : null;
   const activeStatusFailure =
-    activeSaveFailure ?? activeImagePasteFailure ?? activeExportFailure;
+    activeSaveFailure ??
+    activeImagePasteFailure ??
+    activeExportFailure ??
+    (localizedStatus.locale === locale && localizedStatus.failed ? status : null);
+
+  const statusText =
+    activeStatusFailure ??
+    (attachmentHint
+      ? (activeSession?.dirty ? t("tabs.unsaved") + " · " : "") +
+        t("workspace.doubleClickSystem")
+      : activeSession?.dirty
+        ? t("tabs.unsaved")
+        : status);
 
   const navigateHistory = (direction: "back" | "forward") => {
     const state = appStateRef.current;
@@ -3900,9 +5460,43 @@ export function AppShell({
       commitAction(updateView(tabId, next));
   };
 
+  const copySection = useCallback(
+    (section: string) => {
+      const source = selectActiveTab(appStateRef.current)?.current.path;
+      void copyText(section, source).then(
+        () => setStatus(t("outline.copied")),
+        () => setStatus({ error: t("outline.copyFailed") }),
+      );
+    },
+    [t],
+  );
   const outlineLineLabel = useCallback((line: number) => t("outline.line", { line }), [t]);
+  const outlineMoveFailed = useCallback(
+    (reason: import("../../features/workspace/sectionMove").MoveError) => {
+      const messages = {
+        boundary: [
+          "章节边界不明确，请选择同级标题。",
+          "Choose a heading at the same level with clear section boundaries.",
+        ],
+        definition: [
+          "移动范围包含链接或脚注定义，请在源码中调整。",
+          "The range contains link or footnote definitions. Reorder in source.",
+        ],
+        duplicate: [
+          "移动会改变重名标题的锚点，请先区分标题。",
+          "Rename duplicate headings before moving to keep anchors stable.",
+        ],
+        editor: [
+          "未移动。请结束组词、取消跨章节选区后重试。",
+          "Finish composition and clear cross-section selections before moving.",
+        ],
+      } as const;
+      setStatus({ error: messages[reason][locale === "zh-CN" ? 0 : 1] });
+    },
+    [locale],
+  );
   const navigateOutline = useCallback(
-    (item: ReturnType<typeof extractOutline>[number]) => {
+    (item: ReturnType<typeof extractOutline>[number], headingIndex: number) => {
       const state = appStateRef.current;
       const tab = selectActiveTab(state);
       if (!tab) return;
@@ -3928,6 +5522,7 @@ export function AppShell({
       setEditorRevealForTab(tab.id, {
         documentId: tab.current.documentId,
         headingText: item.title,
+        headingIndex,
         position: item.from,
         requestId: revealCounter.current++,
       });
@@ -3935,13 +5530,39 @@ export function AppShell({
     [commitAction, setEditorRevealForTab],
   );
 
+  const finishComposition = (id: string, target: EventTarget) => {
+    if (composingEditors.current.get(id) !== target) return;
+    composingEditors.current.delete(id);
+    // A cancelled composition can end without a text change. Restart the
+    // timer directly instead of triggering a React selection snapshot.
+    if (settings.autoSaveMode === "afterDelay") syncAutoSave();
+  };
   const renderTabEditor = (tab: Tab, focused: boolean) => {
     const session = appState.sessions[tab.current.documentId];
     if (!session) return null;
+    const protectedTab = readingMode || locks.has(tab.id);
     const withExternalNotice = (editor: React.ReactNode) => (
-      <div className="external-document-view">
+      <div
+        className="external-document-view"
+        ref={focused ? activeEditorHost : null}
+        data-session={session.id}
+        data-editor-tab={tab.id}
+        onCompositionStartCapture={(event) => {
+          const target = event.target;
+          if (
+            !(target instanceof HTMLElement) ||
+            !target.closest(".ProseMirror,.cm-content")
+          )
+            return;
+          composingEditors.current.set(session.id, target);
+          invalidateScheduledAutoSave(session.id);
+        }}
+        onCompositionEndCapture={(event) => finishComposition(session.id, event.target)}
+        onBlurCapture={(event) => finishComposition(session.id, event.target)}
+      >
         {session.externalChange && (
           <ExternalChangeBanner
+            adapter={adapter}
             key={`${session.id}:${session.externalChange.status}:${session.externalChange.revision}`}
             session={session}
             onReload={() => resolveExternalChange(session.id, false)}
@@ -3953,6 +5574,7 @@ export function AppShell({
       </div>
     );
     const mode = session.mode === "sourceOnly" ? "source" : tab.current.view.editorMode;
+    const rebasing = renamePrompt?.phase === "saving" ? renamePrompt.rebasing : undefined;
     const initialView = {
       scrollTop:
         mode === "visual"
@@ -3976,13 +5598,15 @@ export function AppShell({
             codeWrap={settings.codeWrap}
             content={session.text}
             editable
-            readOnly={readingMode}
+            readOnly={protectedTab}
             initialView={{
               scrollTop: tab.current.view.sourceScrollTop,
               selectionFrom: tab.current.view.selectionFrom,
               selectionTo: tab.current.view.selectionTo,
             }}
             instanceId={tab.id}
+            editorKey={session.editorKey}
+            historySlot={tabHistory.forTab(tab.id, session.editorKey)}
             language={session.language}
             locale={locale}
             onChange={(text) => editSessionDocument(session.id, text)}
@@ -3995,71 +5619,297 @@ export function AppShell({
         </div>,
       );
     }
+    if (pendingTab === tab.id && mode === "visual") {
+      return (
+        <div
+          className="editor-loading editor-loading--switch"
+          aria-busy="true"
+          onPointerDown={() => setPendingTab(null)}
+        >
+          <span>{fileName(session.path)}</span>
+        </div>
+      );
+    }
     return withExternalNotice(
-      <Suspense fallback={<div className="editor-loading">{t("editor.loading")}</div>}>
-        <MarkdownEditor
-          findRequest={findRequests[tab.id]}
-          onFindRequestConsumed={(request) => consumeFindRequest(tab.id, request)}
-          autofocus={focused}
-          codeWrap={settings.codeWrap}
-          documentId={session.id}
-          initialView={initialView}
-          instanceId={tab.id}
-          mode={session.mode}
-          locale={settings.locale}
-          presentationMode={mode}
-          readOnly={readingMode}
-          showCodeLineNumbers={settings.showCodeLineNumbers}
-          showTypingHints={settings.showTypingHints && !readingMode}
-          onChange={(text) => editSessionDocument(session.id, text)}
-          onImagePaste={(selection, kind) => pasteClipboardImage(tab.id, selection, kind)}
-          imageInsertRequest={
-            imageInsertRequests[tab.id]?.documentId === session.id &&
-            imageInsertRequests[tab.id]?.editorMode === mode
-              ? imageInsertRequests[tab.id]
-              : undefined
+      <MarkdownEditor
+        imageBase={
+          rebasing?.editorKey === session.editorKey && rebasing.original === session.text
+            ? rebasing.path
+            : undefined
+        }
+        highlights={marksByPath.get(session.path)}
+        onReadingAction={(editor, action) => {
+          const selection = window.getSelection();
+          if (
+            (!readingModeRef.current && !locksRef.current.has(tab.id)) ||
+            !selection?.rangeCount ||
+            selection.isCollapsed ||
+            !editor.contains(selection.getRangeAt(0).commonAncestorContainer)
+          )
+            return;
+          if (action === "copy") {
+            void copyText(selection.toString()).then(
+              () => setStatus(zh ? "已复制原文" : "Text copied"),
+              () => setStatus({ error: t("outline.copyFailed") }),
+            );
+          } else if (action === "highlight") highlightSelection(editor, session);
+          else {
+            const mark = selectedText(editor, session.path, session.text);
+            if (mark && mark !== "tooLong") createExcerpt(mark);
+            else
+              setStatus({
+                error: zh
+                  ? "请选择不超过 2,000 字的正文"
+                  : "Select up to 2,000 characters of text",
+              });
           }
-          onImageInsertConsumed={(id) =>
-            setImageInsertRequests((current) => {
-              if (current[tab.id]?.id !== id) return current;
-              const next = { ...current };
-              delete next[tab.id];
-              return next;
-            })
-          }
-          onInternalLink={(target, disposition) =>
-            handleInternalLink(target, disposition, tab.id)
-          }
-          onPasteError={(message) =>
-            setImagePasteFailure({
-              tabId: tab.id,
-              documentId: session.id,
-              error: message,
-            })
-          }
-          onPasteRejected={setStatus}
-          onOpenVisual={setVisual}
-          onViewChange={(view) => recordEditorView(tab.id, session.id, mode, view)}
-          onRevealConsumed={(requestId) =>
-            setEditorReveals((current) => {
-              const pending = current[tab.id];
-              if (!pending || pending.requestId !== requestId) return current;
-              const next = { ...current };
-              delete next[tab.id];
-              return next;
-            })
-          }
-          reveal={
-            editorReveals[tab.id]?.documentId === session.id
-              ? editorReveals[tab.id]
-              : undefined
-          }
-          value={session.text}
-        />
-      </Suspense>,
+        }}
+        onHighlightSelection={
+          isUntitledPath(session.path)
+            ? undefined
+            : (editor) => highlightSelection(editor, session)
+        }
+        visualDocumentCache={visualDocumentCache}
+        historySlot={tabHistory.forTab(tab.id, session.editorKey)}
+        findRequest={findRequests[tab.id]}
+        onFindRequestConsumed={(request) => consumeFindRequest(tab.id, request)}
+        autofocus={focused && !settingsVisible}
+        codeWrap={settings.codeWrap}
+        documentId={session.id}
+        initialView={initialView}
+        instanceId={tab.id}
+        editorKey={session.editorKey}
+        mode={session.mode}
+        locale={settings.locale}
+        presentationMode={mode}
+        readOnly={protectedTab}
+        showCodeLineNumbers={settings.showCodeLineNumbers}
+        showTypingHints={settings.showTypingHints && !protectedTab}
+        onChange={(text) => editSessionDocument(session.id, text)}
+        onImagePaste={(selection, kind) => pasteClipboardImage(tab.id, selection, kind)}
+        imageInsertRequest={
+          imageInsertRequests[tab.id]?.documentId === session.id &&
+          imageInsertRequests[tab.id]?.editorMode === mode
+            ? imageInsertRequests[tab.id]
+            : undefined
+        }
+        onImageInsertConsumed={(id) =>
+          setImageInsertRequests((current) => {
+            if (current[tab.id]?.id !== id) return current;
+            const next = { ...current };
+            delete next[tab.id];
+            return next;
+          })
+        }
+        onInternalLink={(target, disposition) =>
+          handleInternalLink(target, disposition, tab.id)
+        }
+        onPasteError={(message) =>
+          setImagePasteFailure({
+            tabId: tab.id,
+            documentId: session.id,
+            error: message,
+          })
+        }
+        onPasteRejected={setStatus}
+        onOpenVisual={setVisual}
+        onViewChange={(view) => recordEditorView(tab.id, session.id, mode, view)}
+        onRevealConsumed={(requestId) =>
+          setEditorReveals((current) => {
+            const pending = current[tab.id];
+            if (!pending || pending.requestId !== requestId) return current;
+            const next = { ...current };
+            delete next[tab.id];
+            return next;
+          })
+        }
+        reveal={
+          editorReveals[tab.id]?.documentId === session.id
+            ? editorReveals[tab.id]
+            : undefined
+        }
+        linkCatalog={isUntitledPath(session.path) ? undefined : linkCatalog}
+        linkEdits={session.linkEdits}
+        value={session.text}
+      />,
     );
   };
 
+  const toggleMark = useCallback(
+    (mark: ReadingMark) => {
+      const existing = marks.some((m) => sameMark(m, mark));
+      if (!existing && marks.length >= MAX_MARKS) {
+        setStatus({
+          error: zh
+            ? "已达到 300 条上限，请先移除部分书签或划线"
+            : "Limit of 300 reached. Remove a bookmark or highlight first.",
+        });
+        return false;
+      }
+      setMarks((previous) =>
+        existing
+          ? previous.filter((m) => !sameMark(m, mark))
+          : [{ ...mark, createdAt: Date.now() }, ...previous],
+      );
+      setStatus(
+        existing
+          ? zh
+            ? "已移除标记"
+            : "Mark removed"
+          : zh
+            ? "已加入本机书签"
+            : "Bookmarked on this device",
+      );
+      return true;
+    },
+    [marks, zh],
+  );
+  const copyMark = useCallback(
+    (mark: ReadingMark, withQuote = false) => {
+      const destination = withQuote ? activeDocumentPath : undefined;
+      void copyText(
+        withQuote ? excerpt(mark, destination) : sourceLink(mark),
+        destination,
+      ).then(
+        () =>
+          setStatus(
+            withQuote
+              ? zh
+                ? "已复制摘录"
+                : "Quote copied"
+              : zh
+                ? "已复制来源链接"
+                : "Source link copied",
+          ),
+        () => setStatus({ error: t("outline.copyFailed") }),
+      );
+    },
+    [zh, t, activeDocumentPath],
+  );
+  function highlightSelection(editor: Element, session: { path: string; text: string }) {
+    const mark = selectedText(editor, session.path, session.text);
+    if (mark === "tooLong") {
+      setStatus({ error: zh ? "划线最多 2,000 字" : "Select up to 2,000 characters" });
+    } else if (mark && marks.some((m) => sameMark(m, mark))) {
+      setStatus(zh ? "已在书签中" : "Already bookmarked");
+    } else if (mark) {
+      return toggleMark(mark);
+    } else {
+      setStatus({ error: zh ? "请选择正文文字" : "Select text to highlight" });
+    }
+
+    return false;
+  }
+  const addSectionBookmark = (mark?: ReadingMark) => {
+    if (!mark?.anchor) {
+      setStatus({ error: zh ? "当前位置没有可收藏的标题" : "No heading to bookmark here" });
+      return;
+    }
+    const section = { path: mark.path, title: mark.title, anchor: mark.anchor };
+    if (marks.some((m) => sameMark(m, section))) {
+      setStatus(zh ? "当前章节已在书签中" : "Section already bookmarked");
+    } else {
+      toggleMark(section);
+    }
+  };
+  const currentSection = () => {
+    const host = activeEditorHost.current;
+    if (!host || !activeSession) return;
+    const items = extractOutline(activeSession.text);
+    const index = visibleHeadingIndex(host, items);
+    return index < 0
+      ? undefined
+      : sectionMarks(activeSession.path, items.slice(0, index + 1))[index];
+  };
+  const bookmarkCurrentSection = () => addSectionBookmark(currentSection());
+  const rebindSection = (mark: ReadingMark) => {
+    const section = currentSection();
+    if (!section?.anchor || section.path !== mark.path) {
+      setStatus({ error: zh ? "当前位置没有可绑定的标题" : "No heading to bind here" });
+      return;
+    }
+    if (marks.some((other) => other !== mark && sameMark(other, section))) {
+      setStatus(zh ? "当前章节已在书签中" : "Section already bookmarked");
+      return;
+    }
+    setMarks((previous) => previous.map((item) => (item === mark ? section : item)));
+    setStaleBookmark(undefined);
+    setStatus(zh ? "已绑定到 " + section.title : "Bound to " + section.title);
+  };
+  const collectMarks = (picks: ReadingMark[], id?: string) => {
+    if (!picks.length || picks.some((mark) => !mark.selection)) return false;
+    if (!id) {
+      newDocument("markdown", undefined, {
+        id: "excerpt",
+        title: zh ? "摘录" : "Collection",
+        description: "",
+        markdown: collectExcerpts(picks),
+      });
+      return true;
+    }
+    const state = appStateRef.current;
+    const tab = state.tabs[id];
+    const session = tab && state.sessions[tab.current.documentId];
+    const host = Array.from(
+      document.querySelectorAll<HTMLElement>(".external-document-view[data-editor-tab]"),
+    ).find((el) => el.dataset.editorTab === id);
+    const ok = !!(
+      tab &&
+      !renameInFlight.current &&
+      pendingTab !== id &&
+      host &&
+      session?.kind === "markdown" &&
+      !picks.some((mark) => mark.path === session.path) &&
+      !session.externalChange &&
+      !readingModeRef.current &&
+      !locksRef.current.has(id) &&
+      host.dataset.session === session.id &&
+      appendExcerpt(
+        host,
+        session.mode === "sourceOnly" ? "source" : tab.current.view.editorMode,
+        session.text,
+        collectExcerpts(picks, session.path),
+      )
+    );
+    setStatus(
+      ok
+        ? zh
+          ? "已追加到 " + fileName(session!.path)
+          : "Appended to " + fileName(session!.path)
+        : {
+            error: zh
+              ? "未追加，请确认目标可编辑且已结束组词"
+              : "Cannot append. Check the target and finish composition.",
+          },
+    );
+    return ok;
+  };
+  const createExcerpt = (mark: ReadingMark) => {
+    newDocument("markdown", undefined, {
+      id: "excerpt",
+      title: zh ? "摘录" : "Excerpt",
+      description: "",
+      markdown: excerpt(mark),
+    });
+    if (readingMode)
+      setStatus(
+        zh
+          ? "已新建摘录，切换到编辑即可修改"
+          : "Excerpt created. Switch to Edit to make changes.",
+      );
+  };
+  const selectedMark = useMemo(() => {
+    const target = contextMenu.target;
+    if (!contextMenu.open || !(target instanceof Element)) return null;
+    const id = target.closest<HTMLElement>("[data-document-id]")?.dataset.documentId;
+    const session = id && appState.sessions[id];
+    return session && session.kind === "markdown" && !isUntitledPath(session.path)
+      ? selectedText(target, session.path, session.text)
+      : null;
+  }, [contextMenu, appState.sessions]);
+  // Keep a single action strip even when several groups are visible.
+  const joinedTabs =
+    editorGroups.length === 1 && (restoreDismissed || !restoreIssues.length);
   const readingModeSwitch = (
     <div
       className="editor-mode-switch reading-mode-switch"
@@ -4069,10 +5919,12 @@ export function AppShell({
       <button
         type="button"
         aria-pressed={readingMode}
+        aria-label={t("toolbar.reading")}
         onClick={() => switchReadingMode(true)}
         title={t("toolbar.readingHint")}
       >
-        {t("toolbar.reading")}
+        <ModeIcon mode="read" />
+        {readingMode ? (zh ? "阅读中" : "Reading") : t("toolbar.reading")}
       </button>
       <button
         type="button"
@@ -4080,6 +5932,7 @@ export function AppShell({
         onClick={() => switchReadingMode(false)}
         title={t("toolbar.editingHint")}
       >
+        <ModeIcon mode="edit" />
         {t("toolbar.editing")}
       </button>
     </div>
@@ -4088,7 +5941,12 @@ export function AppShell({
   return (
     <div
       className={`app-shell${sidebarCollapsed ? " app-shell--sidebar-collapsed" : ""}${focusMode ? " app-shell--focus" : ""}`}
+      data-joined-tabs={joinedTabs || undefined}
       data-reading-mode={readingMode}
+      data-locked={activeLocked || undefined}
+      data-editor-menu={
+        contextMenu.open || moreMenuVisible || workspaceMenuVisible || undefined
+      }
       onContextMenu={onContextMenu}
       onPointerDownCapture={onPointerDownCapture}
     >
@@ -4099,13 +5957,14 @@ export function AppShell({
             className="focus-mode-exit"
             type="button"
             onClick={() => setFocusMode(false)}
-            title={`${exitFocusLabel} · ${formatShortcut("Mod+Shift+Enter")}`}
+            data-hint={exitFocusLabel}
+            data-hint-key={formatShortcut("Mod+Shift+Enter")}
           >
             {exitFocusLabel} <kbd>Esc</kbd>
           </button>
         </div>
       )}
-      <header className="shell-toolbar" data-native-context-menu="true">
+      <header className="shell-toolbar">
         <div className="shell-toolbar__cluster" aria-label={t("toolbar.navigation")}>
           <button
             aria-label={t("toolbar.back")}
@@ -4139,30 +5998,123 @@ export function AppShell({
           <PanelLeftIcon />
         </button>
 
-        <div className="workspace-identity-host">
+        <div
+          className="workspace-identity-host"
+          onKeyDown={(event) => {
+            if (
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.altKey ||
+              event.metaKey ||
+              event.ctrlKey
+            )
+              return;
+            const key = event.key;
+            if (key === "Tab") {
+              setWorkspaceMenuVisible(false);
+              return;
+            }
+            if (workspaceMenuVisible && (key === "ArrowRight" || key === "ArrowLeft")) {
+              const row = (event.target as Element).closest(".workspace-switcher__row");
+              if (row) {
+                event.preventDefault();
+                const target = (event.target as Element).closest("button");
+                const other =
+                  key === "ArrowRight"
+                    ? target?.nextElementSibling
+                    : target?.previousElementSibling;
+                if (other instanceof HTMLButtonElement)
+                  other.focus({ preventScroll: true });
+              }
+              return;
+            }
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;
+            event.preventDefault();
+            const direction = key === "ArrowUp" || key === "End" ? "last" : "first";
+            if (!workspaceMenuVisible) {
+              workspaceFocus.current = direction;
+              setWorkspaceMenuVisible(true);
+            } else focusMenuItem(event.currentTarget, direction, key.startsWith("Arrow"));
+          }}
+        >
           <button
+            ref={workspaceTrigger}
             aria-expanded={workspaceMenuVisible}
             aria-haspopup="menu"
             aria-label={t("toolbar.switchWorkspace")}
             className="workspace-identity"
-            onClick={() => setWorkspaceMenuVisible((visible) => !visible)}
+            onClick={(event) => {
+              if (!workspaceMenuVisible && event.detail === 0)
+                workspaceFocus.current = "first";
+              setWorkspaceMenuVisible((visible) => !visible);
+            }}
             type="button"
           >
-            <WorkspaceMark className="workspace-identity__mark" />
-            <span className="workspace-identity__app">{t("app.name")}</span>
-            <span className="workspace-identity__separator" aria-hidden="true">
-              /
+            <WorkspaceBadge
+              appearance={workspace ? appearanceFor(workspace.path) : undefined}
+              fallback={settings.notebookMark}
+              className="workspace-identity__mark"
+            />
+            <span
+              className="workspace-identity__current"
+              aria-description={workspace?.path}
+            >
+              <span>{workspace?.name ?? t("toolbar.noWorkspace")}</span>
+              {activeParent && <small dir="auto">{activeParent}</small>}
             </span>
-            <span className="workspace-identity__current">
-              {workspace?.name ?? t("toolbar.noWorkspace")}
-              {activeSession ? ` / ${fileName(activeSession.path)}` : ""}
-            </span>
-            <span className="workspace-identity__chevron" aria-hidden="true">
-              ⌄
-            </span>
+            {focusedRoot && (
+              <small className="workspace-identity__scope">{zh ? "聚焦" : "Focused"}</small>
+            )}
+            <ArrowRightIcon
+              className="workspace-identity__chevron"
+              width="14"
+              height="14"
+            />
           </button>
           {workspaceMenuVisible && (
             <div className="workspace-switcher" role="menu">
+              {workspace && (
+                <div
+                  className="workspace-switcher__mode"
+                  role="group"
+                  aria-label={zh ? "工作区模式" : "Workspace mode"}
+                >
+                  {([false, true] as const).map((single) => (
+                    <button
+                      key={String(single)}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={Boolean(focusedRoot) === single}
+                      onClick={() => changeScope(single ? workspace.path : null)}
+                    >
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 20 20"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        fill="none"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      >
+                        <path
+                          d={
+                            single
+                              ? "M3 7V3h4m6 0h4v4m0 6v4h-4m-6 0H3v-4M7 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0"
+                              : "m2 6 8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4"
+                          }
+                        />
+                      </svg>
+                      {single
+                        ? zh
+                          ? "聚焦工作区"
+                          : "Focused"
+                        : zh
+                          ? "联合工作区"
+                          : "Combined"}
+                    </button>
+                  ))}
+                </div>
+              )}
               {workspaces.length > 0 && (
                 <p className="workspace-switcher__heading">{t("menu.openWorkspaces")}</p>
               )}
@@ -4173,76 +6125,67 @@ export function AppShell({
                       item.selection.path === workspace?.path ? "page" : undefined
                     }
                     onClick={() => {
-                      activateWorkspace(item.selection.path);
+                      if (focusedRoot) changeScope(item.selection.path);
+                      else activateWorkspace(item.selection.path);
                       setWorkspaceMenuVisible(false);
                     }}
                     role="menuitem"
-                    title={item.selection.path}
+                    aria-description={item.selection.path}
                     type="button"
                   >
+                    <WorkspaceBadge
+                      appearance={appearanceFor(item.selection.path)}
+                      fallback={settings.notebookMark}
+                    />
                     <span>{item.selection.name}</span>
-                    <small>{item.selection.path}</small>
+                    {workspaceCaptions.has(item.selection.path) && (
+                      <small>{workspaceCaptions.get(item.selection.path)}</small>
+                    )}
+                    {workspace?.path === item.selection.path && (
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="m3 8 3 3 7-7" />
+                      </svg>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="workspace-switcher__style"
+                    aria-label={
+                      (zh ? "图标与颜色 · " : "Icon and color · ") + item.selection.name
+                    }
+                    onClick={() => editWorkspaceStyle(item.selection)}
+                  >
+                    <svg
+                      viewBox="0 0 20 20"
+                      aria-hidden="true"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="m3 13 10-10a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L7 17l-5 1zM12 5l4 4" />
+                    </svg>
                   </button>
                   <button
                     aria-label={`${t("menu.removeWorkspace")} ${item.selection.name}`}
+                    role="menuitem"
                     className="workspace-switcher__remove"
                     onClick={() => removeWorkspace(item.selection)}
-                    title={t("menu.removeWorkspace")}
                     type="button"
                   >
-                    ×
+                    <CloseIcon />
                   </button>
                 </div>
-              ))}
-              {workspaceHistory.recentWorkspaces.some(
-                (recent) => !workspaces.some((item) => item.selection.path === recent.path),
-              ) && (
-                <p className="workspace-switcher__heading workspace-switcher__heading--recent">
-                  {t("menu.recentWorkspaces")}
-                </p>
-              )}
-              {workspaceHistory.recentWorkspaces
-                .filter(
-                  (recent) =>
-                    !workspaces.some((item) => item.selection.path === recent.path),
-                )
-                .slice(0, 6)
-                .map((recent) => (
-                  <button
-                    className="workspace-switcher__recent"
-                    key={recent.path}
-                    onClick={() => {
-                      setWorkspaceMenuVisible(false);
-                      void reopenWorkspace(recent);
-                    }}
-                    role="menuitem"
-                    title={recent.path}
-                    type="button"
-                  >
-                    <span>{recent.name}</span>
-                    <small>{recent.path}</small>
-                  </button>
-                ))}
-              {workspaceHistory.recentFiles.length > 0 && (
-                <p className="workspace-switcher__heading workspace-switcher__heading--recent">
-                  {t("menu.recentFiles")}
-                </p>
-              )}
-              {workspaceHistory.recentFiles.slice(0, 6).map((recent) => (
-                <button
-                  className="workspace-switcher__recent"
-                  key={recent.path}
-                  onClick={() => {
-                    setWorkspaceMenuVisible(false);
-                    void openDocument(recent.path, "newForeground");
-                  }}
-                  role="menuitem"
-                  title={recent.path}
-                  type="button"
-                >
-                  <span>{recent.name}</span>
-                  <small>{recent.path}</small>
-                </button>
               ))}
               <button
                 className="workspace-switcher__open"
@@ -4253,13 +6196,109 @@ export function AppShell({
                 role="menuitem"
                 type="button"
               >
+                <PlusIcon />
                 {workspaces.length > 0 ? t("menu.addWorkspace") : t("menu.openWorkspace")}
               </button>
+              {cleanupAction && (
+                <button
+                  key="cleanup"
+                  type="button"
+                  className="workspace-cleanup"
+                  data-qualified={cleanupAction.qualified || undefined}
+                  role="menuitem"
+                  onClick={cleanupAction.run}
+                >
+                  {cleanupAction.icon}
+                  <span>{cleanupAction.label}</span>
+                  <small aria-description={cleanupAction.path}>{cleanupAction.hint}</small>
+                </button>
+              )}
+              {recentRoots.length > 0 && (
+                <p className="workspace-switcher__heading workspace-switcher__heading--recent">
+                  {t("menu.recentWorkspaces")}
+                </p>
+              )}
+              {recentRoots.map((recent) => (
+                <button
+                  className="workspace-switcher__recent"
+                  key={recent.path}
+                  onClick={() => {
+                    setWorkspaceMenuVisible(false);
+                    void openWorkspace(recent);
+                  }}
+                  role="menuitem"
+                  aria-description={recent.path}
+                  type="button"
+                >
+                  <WorkspaceBadge
+                    appearance={
+                      recent.appearance ?? defaultCover(recent.path, settings.notebookMark)
+                    }
+                    fallback={settings.notebookMark}
+                  />
+                  <span>{recent.name}</span>
+                  <small>{recentParents?.get(recent.path)}</small>
+                </button>
+              ))}
+              {recentNames &&
+                recentGroups.map(({ title, files }, index) => (
+                  <div key={index} role="group" aria-labelledby={"recent-files-" + index}>
+                    <p
+                      id={"recent-files-" + index}
+                      className="workspace-switcher__heading workspace-switcher__heading--recent"
+                    >
+                      {title}
+                    </p>
+                    {files.map((recent) => (
+                      <button
+                        className="workspace-switcher__recent workspace-switcher__file"
+                        key={recent.path}
+                        onClick={() => {
+                          setWorkspaceMenuVisible(false);
+                          void openDocument(recent.path, "newForeground");
+                        }}
+                        role="menuitem"
+                        aria-description={recent.path}
+                        aria-current={
+                          activeDocumentPath === recent.path ? "page" : undefined
+                        }
+                        aria-label={[recent.name, recentParents?.get(recent.path)]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        type="button"
+                      >
+                        <FileGlyph
+                          node={{
+                            name: recent.name,
+                            kind: /\.(?:md|markdown)$/iu.test(recent.name)
+                              ? "markdown"
+                              : "text",
+                          }}
+                        />
+                        <span>
+                          <NoteName name={recent.name} ambiguous={recentNames} />
+                        </span>
+                        <small>{recentParents?.get(recent.path)}</small>
+                      </button>
+                    ))}
+                  </div>
+                ))}
             </div>
           )}
         </div>
 
-        <div className="shell-toolbar__actions">
+        <div className="document-tools">
+          {activeSession?.kind === "markdown" && (
+            <button
+              className="icon-button type-settings"
+              type="button"
+              onClick={() => setSettingsPage("reading")}
+              aria-label={zh ? "阅读与排版" : "Reading & Type"}
+              data-hint={zh ? "阅读与排版" : "Reading & Type"}
+            >
+              Aa
+            </button>
+          )}
           {settings.showFavorites && (
             <button
               className="icon-button favorite-current"
@@ -4284,62 +6323,143 @@ export function AppShell({
               }}
               type="button"
             >
-              {activeSession && isFavorite(favorites, activeSession.path) ? "★" : "☆"}
+              <StarIcon />
             </button>
           )}
-          {!focusMode && readingModeSwitch}
-          {!readingMode && activeSession?.kind === "markdown" && (
-            <div
-              className="editor-mode-switch"
-              role="group"
-              aria-label={t("toolbar.editorMode")}
-            >
+          <div className="document-modes" lang={locale}>
+            {!focusMode && activeLocked && (
               <button
-                aria-pressed={editorMode === "visual"}
-                disabled={activeSession.mode === "sourceOnly"}
-                onClick={() => switchEditorMode("visual")}
-                title={
-                  activeSession.mode === "sourceOnly"
-                    ? t("toolbar.sourceOnlyReason")
-                    : t("toolbar.visualEditing")
-                }
                 type="button"
+                className="toolbar__button"
+                onClick={() => activeTab && toggleTabLock(activeTab.id)}
+                title={zh ? "解除标签只读" : "Unlock tab"}
               >
-                {t("toolbar.visual")}
+                {zh ? "标签只读" : "Locked"}
               </button>
-              <button
-                aria-pressed={editorMode === "source"}
-                onClick={() => switchEditorMode("source")}
-                title={t("toolbar.sourceEditingShortcut")}
-                type="button"
+            )}
+            {!readingMode && activeSession?.kind === "markdown" && (
+              <div
+                className="editor-mode-switch"
+                role="group"
+                aria-label={t("toolbar.editorMode")}
               >
-                {t("toolbar.source")}
-              </button>
-            </div>
-          )}
-          <button
-            className="command-button"
-            title={t("toolbar.quickOpen")}
-            onClick={() =>
-              workspaces.length > 0 ? setQuickOpenVisible(true) : void openWorkspace()
-            }
-            type="button"
+                <button
+                  aria-pressed={editorMode === "visual"}
+                  disabled={activeSession.mode === "sourceOnly"}
+                  onClick={() => switchEditorMode("visual")}
+                  data-hint-key={
+                    editorMode === "source" && activeSession.mode !== "sourceOnly"
+                      ? formatShortcut("Mod+/")
+                      : undefined
+                  }
+                  title={
+                    activeSession.mode === "sourceOnly"
+                      ? t("toolbar.sourceOnlyReason")
+                      : t("toolbar.visualEditing")
+                  }
+                  type="button"
+                >
+                  <ModeIcon mode="visual" />
+                  <span className="control-caption">{t("toolbar.visual")}</span>
+                </button>
+                <button
+                  aria-pressed={editorMode === "source"}
+                  onClick={() => switchEditorMode("source")}
+                  data-hint-key={
+                    editorMode === "visual" ? formatShortcut("Mod+/") : undefined
+                  }
+                  title={t("toolbar.sourceEditingShortcut")}
+                  type="button"
+                >
+                  <ModeIcon mode="source" />
+                  <span className="control-caption">{t("toolbar.source")}</span>
+                </button>
+              </div>
+            )}
+            {!focusMode && readingModeSwitch}
+          </div>
+        </div>
+        <button
+          className="command-button quick-shortcut"
+          aria-label={t("toolbar.quickOpen") + " " + formatShortcut("Mod+K")}
+          aria-keyshortcuts="Meta+K Control+K"
+          onClick={() =>
+            workspaces.length > 0 ||
+            appState.tabOrder.length ||
+            workspaceHistory.recentFiles.length
+              ? openGlobalQuick()
+              : void openWorkspace()
+          }
+          type="button"
+        >
+          <MenuIcon name="quick" />
+          <span aria-hidden="true">{zh ? "找文件" : "Find file"}</span>
+        </button>
+        <button
+          aria-label={t("search.workspace")}
+          className="command-button workspace-search-shortcut"
+          onClick={showWorkspaceSearch}
+          data-hint={t("search.workspace")}
+          data-hint-key={formatShortcut("Mod+Shift+F")}
+          type="button"
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden="true"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
           >
-            <SearchIcon />
-            <span>{t("toolbar.quickOpen")}</span>
-            <kbd>{formatShortcut("Mod+K")}</kbd>
-          </button>
-          <button
-            aria-label={t("search.workspace")}
-            className="command-button"
-            onClick={showWorkspaceSearch}
-            title={`${t("search.workspace")} · ${formatShortcut("Mod+Shift+F")}`}
-            type="button"
+            <path d="M3 5h17M3 10h7m-7 5h4" />
+            <circle cx="15.5" cy="15" r="4.3" />
+            <path d="m19 18.4 3 3" />
+          </svg>
+        </button>
+        <div className="shell-toolbar__actions">
+          <div
+            className="more-menu-host"
+            onKeyDown={(event) => {
+              if (
+                event.nativeEvent.isComposing ||
+                event.keyCode === 229 ||
+                event.altKey ||
+                event.metaKey ||
+                event.ctrlKey
+              )
+                return;
+              const key = event.key;
+              const trigger = event.target === moreActionsButtonRef.current;
+              if (key === "Tab" && moreMenuVisible) {
+                // A second, native Tab step can scroll WebKit to an offscreen selection.
+                event.preventDefault();
+                event.stopPropagation();
+                setMoreMenuVisible(false);
+                moreActionsButtonRef.current?.focus({ preventScroll: true });
+                return;
+              }
+              if (
+                key !== "ArrowDown" &&
+                key !== "ArrowUp" &&
+                (!moreMenuVisible || (key !== "Home" && key !== "End"))
+              )
+                return;
+              event.preventDefault();
+              event.stopPropagation();
+              const direction = key === "ArrowUp" || key === "End" ? "last" : "first";
+              if (!moreMenuVisible) {
+                moreFocus.current = direction;
+                setMoreMenuVisible(true);
+              } else
+                focusMenuItem(
+                  event.currentTarget,
+                  direction,
+                  !trigger && key.startsWith("Arrow"),
+                );
+            }}
           >
-            <SearchIcon />
-            <span>{t("search.workspace")}</span>
-          </button>
-          <div className="more-menu-host">
             <button
               aria-expanded={moreMenuVisible}
               aria-haspopup="menu"
@@ -4352,188 +6472,258 @@ export function AppShell({
               <MoreIcon />
             </button>
             {moreMenuVisible && (
-              <div
-                aria-label={t("toolbar.moreActions")}
-                className="more-actions-menu"
-                role="menu"
-              >
-                {!readingMode && (
-                  <>
-                    <button
-                      onClick={() => {
+              <MoreActions
+                searchOnly={[
+                  {
+                    label: zh ? "显示文件收藏" : "Show file favorites",
+                    keywords: "收藏夹 文件收藏 favorites favourites",
+                    icon: <MenuIcon name="settings" />,
+                    run: () => setSettingsPage("general"),
+                  },
+                  {
+                    label: zh ? "自动保存" : "Auto save",
+                    keywords: "保存方式 自动存储 autosave",
+                    icon: <MenuIcon name="settings" />,
+                    run: () => setSettingsPage("save"),
+                  },
+                  {
+                    label: zh ? "图片保存位置" : "Image save location",
+                    keywords: "截图位置 图片目录 截图保存路径 image folder",
+                    icon: <MenuIcon name="settings" />,
+                    run: () => setSettingsPage("images"),
+                  },
+                ]}
+                onChoose={() => {
+                  moreActionsButtonRef.current?.focus({ preventScroll: true });
+                  setMoreMenuVisible(false);
+                }}
+                entries={[
+                  !readingMode && {
+                    label: zh ? "新建" : "New",
+                    icon: <PlusIcon />,
+                    detail: zh ? "模板" : "Templates",
+                    items: [
+                      {
+                        label: t("menu.newMarkdown"),
+                        shortcut: "Mod+N",
+                        run: () => newDocument("markdown"),
+                      },
+                      { label: t("menu.newText"), run: () => newDocument("text") },
+                      {
+                        label: templateCopy.title,
+                        keywords: "模板 template",
+                        run: () => setTemplateVisible(true),
+                      },
+                    ],
+                  },
+                  {
+                    label: t("menu.openFile"),
+                    icon: <MenuIcon name="file" />,
+                    shortcut: "Mod+O",
+                    run: () => void openSingleFile(),
+                  },
+                  (!readingMode || !!activeSession?.dirty) && {
+                    save: [
+                      {
+                        label: t("menu.save"),
+                        icon: <MenuIcon name="save" />,
+                        disabled: !activeSession,
+                        shortcut: "Mod+S",
+                        run: () => void saveActiveDocument(),
+                      },
+                      {
+                        label: t("menu.saveAs"),
+                        icon: <MenuIcon name="saveAs" />,
+                        disabled: !activeSession,
+                        shortcut: "Mod+Shift+S",
+                        run: () => void saveActiveDocument(true),
+                      },
+                    ],
+                  },
+                  {
+                    export: {
+                      locale,
+                      disabled:
+                        !activeSession ||
+                        activeSession.kind !== "markdown" ||
+                        activeSession.mode === "sourceOnly" ||
+                        exporting ||
+                        !adapter.exportHtml,
+                      pdfAvailable: Boolean(adapter.exportPdf && getPlatform() === "mac"),
+                      onSelect: (format) => {
                         setMoreMenuVisible(false);
-                        newDocument("markdown");
-                      }}
-                      role="menuitem"
-                      type="button"
-                    >
-                      <span>{t("menu.newMarkdown")}</span>
-                      <kbd>{formatShortcut("Mod+N")}</kbd>
-                    </button>
-                    <button
-                      onClick={() => newDocument("text")}
-                      role="menuitem"
-                      type="button"
-                    >
-                      <span>{t("menu.newText")}</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        setMoreMenuVisible(false);
-                        setTemplateVisible(true);
-                      }}
-                      role="menuitem"
-                      type="button"
-                    >
-                      <span>{templateCopy.title}</span>
-                    </button>
-                  </>
-                )}
-                <button
-                  className="more-actions-menu__separated"
-                  onClick={() => {
-                    setMoreMenuVisible(false);
-                    void openSingleFile();
-                  }}
-                  role="menuitem"
-                  type="button"
-                >
-                  <span>{t("menu.openFile")}</span>
-                  <kbd>{formatShortcut("Mod+O")}</kbd>
-                </button>
-                <button
-                  onClick={() => {
-                    setMoreMenuVisible(false);
-                    void openWorkspace();
-                  }}
-                  role="menuitem"
-                  type="button"
-                >
-                  <span>
-                    {workspaces.length > 0
-                      ? t("menu.addWorkspace")
-                      : t("menu.openWorkspace")}
-                  </span>
-                </button>
-                <button
-                  disabled={workspaces.length === 0}
-                  onClick={() => {
-                    setMoreMenuVisible(false);
-                    setQuickOpenVisible(true);
-                  }}
-                  role="menuitem"
-                  type="button"
-                >
-                  <span>{t("toolbar.quickOpen")}</span>
-                  <kbd>{formatShortcut("Mod+K")}</kbd>
-                </button>
-                <button
-                  disabled={!activeSession}
-                  onClick={() => {
-                    setMoreMenuVisible(false);
-                    findInActivePage();
-                  }}
-                  role="menuitem"
-                  type="button"
-                >
-                  <span>{t("find.currentPage")}</span>
-                  <kbd>{formatShortcut("Mod+F")}</kbd>
-                </button>
-                <button onClick={showWorkspaceSearch} role="menuitem" type="button">
-                  <span>{t("search.workspace")}</span>
-                  <kbd>{formatShortcut("Mod+Shift+F")}</kbd>
-                </button>
-                {mobileAccessAvailable ? (
-                  <button onClick={openMobileAccess} role="menuitem" type="button">
-                    <span>{t("mobileAccess.menu")}</span>
-                  </button>
-                ) : null}
-                <ExportMenu
-                  locale={locale}
-                  disabled={
-                    !activeSession ||
-                    activeSession.kind !== "markdown" ||
-                    activeSession.mode === "sourceOnly" ||
-                    exporting ||
-                    !adapter.exportHtml
-                  }
-                  pdfAvailable={Boolean(adapter.exportPdf && getPlatform() === "mac")}
-                  onSelect={(format) => {
-                    setMoreMenuVisible(false);
-                    setExportFormat(format);
-                  }}
-                />
-                {(!readingMode || activeSession?.dirty) && (
-                  <>
-                    <button
-                      disabled={!activeSession}
-                      onClick={() => {
-                        setMoreMenuVisible(false);
-                        void saveActiveDocument();
-                      }}
-                      role="menuitem"
-                      type="button"
-                    >
-                      <span>{t("menu.save")}</span>
-                      <kbd>{formatShortcut("Mod+S")}</kbd>
-                    </button>
-                    <button
-                      className="more-actions-menu__separated"
-                      disabled={!activeSession}
-                      onClick={() => {
-                        setMoreMenuVisible(false);
-                        void saveActiveDocument(true);
-                      }}
-                      role="menuitem"
-                      type="button"
-                    >
-                      <span>{t("menu.saveAs")}</span>
-                      <kbd>{formatShortcut("Mod+Shift+S")}</kbd>
-                    </button>
-                  </>
-                )}
-                <button
-                  disabled={!activeSession || isUntitledPath(activeSession.path)}
-                  onClick={() => {
-                    setMoreMenuVisible(false);
-                    if (activeSession && !isUntitledPath(activeSession.path)) {
-                      void revealInFileManager(activeSession.path);
-                    }
-                  }}
-                  role="menuitem"
-                  type="button"
-                >
-                  <span>{t("menu.revealActiveFile")}</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setMoreMenuVisible(false);
-                    setSettingsVisible(true);
-                  }}
-                  role="menuitem"
-                  type="button"
-                >
-                  <span>{t("menu.preferences")}</span>
-                  <kbd>{formatShortcut("Mod+,")}</kbd>
-                </button>
-                <button
-                  onClick={() => {
-                    setMoreMenuVisible(false);
-                    setFocusMode(true);
-                  }}
-                  role="menuitem"
-                  type="button"
-                >
-                  <span>{focusLabel}</span>
-                  <kbd>{formatShortcut("Mod+Shift+Enter")}</kbd>
-                </button>
-                <button onClick={openHelp} role="menuitem" type="button">
-                  <span>{t("help.title")}</span>
-                </button>
-                <button onClick={openAbout} role="menuitem" type="button">
-                  <span>{t("about.title")}</span>
-                </button>
-              </div>
+                        setExportFormat(format);
+                      },
+                    },
+                  },
+                  null,
+                  {
+                    label: zh ? "本篇工具" : "Note tools",
+                    icon: <MenuIcon name="links" />,
+                    detail:
+                      adapter.kind === "tauri" ? (zh ? "历史版本" : "Versions") : undefined,
+                    items: [
+                      ...(adapter.kind === "tauri"
+                        ? [
+                            {
+                              label: zh ? "本机历史版本…" : "Local versions…",
+                              keywords: "历史记录 版本历史 恢复版本 history restore",
+                              icon: <MenuIcon name="history" />,
+                              run: () => setVersionsOpen(true),
+                            },
+                          ]
+                        : []),
+                      ...(activeSession?.kind === "markdown" &&
+                      !isUntitledPath(activeSession.path) &&
+                      adapter.inspectDocuments
+                        ? [
+                            {
+                              label: zh
+                                ? "检查本篇链接和图片"
+                                : "Check local links and images",
+                              keywords: "断链 坏链 检查链接 links",
+                              run: () => {
+                                setCheckingLinks(true);
+                                setBacklinkPath(activeSession.path);
+                              },
+                            },
+                            {
+                              label: zh ? "本篇图片…" : "Note images…",
+                              keywords: "图片管理 附件 images",
+                              icon: <MenuIcon name="images" />,
+                              run: openNoteImages,
+                            },
+                          ]
+                        : []),
+                      {
+                        label: t(revealLocationKey()),
+                        keywords: "文件位置 打开目录 所在目录 finder reveal folder",
+                        icon: <MenuIcon name="folder" />,
+                        disabled: !activeSession || isUntitledPath(activeSession.path),
+                        run: () => {
+                          if (activeSession && !isUntitledPath(activeSession.path))
+                            void revealInFileManager(activeSession.path);
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    label: zh ? "查找与导航" : "Find & navigate",
+                    icon: <SearchIcon />,
+                    detail: zh ? "文件与正文" : "Files & text",
+                    items: [
+                      {
+                        label: t("toolbar.quickOpen"),
+                        keywords: "找文件 文件名 查找文件 搜索文件 路径 标签 file path",
+                        icon: <MenuIcon name="quick" />,
+                        disabled:
+                          !workspaces.length &&
+                          !appState.tabOrder.length &&
+                          !workspaceHistory.recentFiles.length,
+                        shortcut: "Mod+K",
+                        run: openGlobalQuick,
+                      },
+                      {
+                        label: t("find.currentPage"),
+                        keywords: "替换 页内查找 本文查找 replace",
+                        disabled: !activeSession,
+                        shortcut: "Mod+F",
+                        run: findInActivePage,
+                      },
+                      {
+                        label: t("search.workspace"),
+                        keywords: "跨目录 搜正文 搜索正文 搜索内容 全局搜索 search text",
+                        shortcut: "Mod+Shift+F",
+                        run: showWorkspaceSearch,
+                      },
+                      {
+                        label: zh ? "重新打开关闭的标签页" : "Reopen closed tab",
+                        keywords: "恢复标签 恢复页面 重开 撤销关闭 restore tab",
+                        icon: <MenuIcon name="reopen" />,
+                        disabled: !hasClosedFiles,
+                        shortcut: "Mod+Shift+T",
+                        run: reopenClosed,
+                      },
+                    ],
+                  },
+                  null,
+                  {
+                    label: zh ? "工作区与窗口" : "Workspace & window",
+                    icon: <MenuIcon name="workspace" />,
+                    detail:
+                      adapter.kind === "tauri" ? (zh ? "分屏" : "Layouts") : undefined,
+                    items: [
+                      {
+                        label:
+                          workspaces.length > 0
+                            ? t("menu.addWorkspace")
+                            : t("menu.openWorkspace"),
+                        keywords: "打开目录 多工作区 folder",
+                        run: () => void openWorkspace(),
+                      },
+                      ...(mobileAccessAvailable
+                        ? [
+                            {
+                              label: t("mobileAccess.menu"),
+                              keywords: "手机 局域网 扫码 mobile phone lan",
+                              icon: <MenuIcon name="mobile" />,
+                              run: openMobileAccess,
+                            },
+                          ]
+                        : []),
+                      ...(adapter.kind === "tauri"
+                        ? [
+                            {
+                              label: zh ? "常用分屏…" : "Saved layouts…",
+                              keywords: "布局 分栏 拆分 split layout",
+                              icon: <MenuIcon name="split" />,
+                              disabled: busy || !sessionRestored || !workspaceRestored,
+                              run: () => setLayoutsOpen(true),
+                            },
+                          ]
+                        : []),
+                      {
+                        label: focusLabel,
+                        keywords: "专心 focus",
+                        icon: <MenuIcon name="focus" />,
+                        shortcut: "Mod+Shift+Enter",
+                        run: () => setFocusMode(true),
+                      },
+                    ],
+                  },
+                  cleanupAction,
+                  null,
+                  {
+                    label: t("menu.preferences"),
+                    keywords: "偏好设置 配置 preferences settings",
+                    icon: <MenuIcon name="settings" />,
+                    shortcut: "Mod+,",
+                    run: () => setSettingsPage("default"),
+                  },
+                  {
+                    label: zh ? "帮助与关于" : "Help & about",
+                    icon: <MenuIcon name="help" />,
+                    detail: zh ? "快捷键" : "Shortcuts",
+                    items: [
+                      {
+                        label: t("help.title"),
+                        keywords: "指南 教程 help",
+                        run: () => openHelp(),
+                      },
+                      {
+                        label: zh ? "快捷键速查" : "Shortcut reference",
+                        keywords: "热键 快捷键 快捷方式 shortcuts hotkeys keyboard",
+                        run: () => openHelp("shortcuts"),
+                      },
+                      {
+                        label: t("about.title"),
+                        keywords: "检查更新 软件版本 update about",
+                        run: openAbout,
+                      },
+                    ],
+                  },
+                ]}
+              />
             )}
           </div>
         </div>
@@ -4543,6 +6733,7 @@ export function AppShell({
         <aside className="sidebar" aria-label={t("sidebar.label")}>
           <div
             className="sidebar__mode-tabs"
+            lang={locale}
             role="tablist"
             aria-label={t("sidebar.content")}
           >
@@ -4551,25 +6742,71 @@ export function AppShell({
               aria-selected={sidebarMode === "files"}
               className="sidebar__mode-tab"
               onClick={() => setSidebarMode("files")}
+              data-hint={t("sidebar.files")}
               role="tab"
               type="button"
             >
-              {t("sidebar.files")}
+              <FolderIcon />
+              <span className="control-caption">{t("sidebar.files")}</span>
             </button>
             <button
               aria-controls="sidebar-panel"
               aria-selected={sidebarMode === "outline"}
               className="sidebar__mode-tab"
               onClick={() => setSidebarMode("outline")}
+              data-hint={t("sidebar.outline")}
               role="tab"
               type="button"
             >
-              {t("sidebar.outline")}
+              <OutlineIcon />
+              <span className="control-caption">{t("sidebar.outline")}</span>
             </button>
+            <button
+              className="sidebar__mode-tab"
+              type="button"
+              aria-controls="sidebar-panel"
+              aria-selected={sidebarMode === "marks"}
+              data-hint={zh ? "书签" : "Marks"}
+              role="tab"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setSidebarMode("marks")}
+            >
+              <BookmarkIcon />
+              <span className="control-caption">{zh ? "书签" : "Marks"}</span>
+            </button>
+            {searchWorkspaces && (
+              <button
+                className="sidebar__mode-tab"
+                type="button"
+                aria-controls="sidebar-panel"
+                aria-selected={sidebarMode === "search"}
+                data-hint={locale === "zh-CN" ? "搜索" : "Search"}
+                role="tab"
+                onClick={() => setSidebarMode("search")}
+              >
+                <SearchIcon />
+                <span className="control-caption">
+                  {locale === "zh-CN" ? "搜索" : "Search"}
+                </span>
+              </button>
+            )}
           </div>
 
           <div
             className="sidebar__body"
+            data-mode={sidebarMode}
+            key={sidebarMode}
+            ref={sidebarBody}
+            onScroll={
+              sidebarMode === "files"
+                ? (e) => {
+                    fileScroll.current = {
+                      top: e.currentTarget.scrollTop,
+                      path: activeDocumentPath,
+                    };
+                  }
+                : undefined
+            }
             id="sidebar-panel"
             onContextMenu={(event) => {
               if (sidebarMode !== "files" || workspaces.length === 0) return;
@@ -4586,8 +6823,124 @@ export function AppShell({
             }}
             role="tabpanel"
           >
-            {sidebarMode === "files" ? (
+            {sidebarMode === "marks" ? (
+              <MarksPanel
+                currentPath={activeDocumentPath}
+                onCopyText={(text) =>
+                  void copyText(text).then(
+                    () => setStatus(zh ? "已复制原文" : "Text copied"),
+                    () => setStatus({ error: t("outline.copyFailed") }),
+                  )
+                }
+                zh={zh}
+                marks={marks}
+                stale={staleBookmark}
+                onRebind={
+                  activeSession?.path === staleBookmark?.path &&
+                  pendingTab !== activeTab?.id
+                    ? rebindSection
+                    : undefined
+                }
+                onHighlight={
+                  activeSession?.kind === "markdown" &&
+                  !isUntitledPath(activeSession.path) &&
+                  editorMode === "visual" &&
+                  pendingTab !== activeTab?.id
+                    ? () => {
+                        const root = activeEditorHost.current?.querySelector(
+                          ".visual-markdown-editor .ProseMirror",
+                        );
+                        return root ? highlightSelection(root, activeSession) : false;
+                      }
+                    : undefined
+                }
+                onBookmark={
+                  activeSession?.kind === "markdown" &&
+                  !isUntitledPath(activeSession.path) &&
+                  pendingTab !== activeTab?.id
+                    ? bookmarkCurrentSection
+                    : undefined
+                }
+                onCopy={copyMark}
+                onToggle={toggleMark}
+                onExcerpt={createExcerpt}
+                onNote={(mark, note) =>
+                  setMarks((current) =>
+                    current.map((m) =>
+                      m === mark ? { ...m, note: note || undefined } : m,
+                    ),
+                  )
+                }
+                destinations={editorGroups.flatMap((group) => {
+                  const tab = group.activeTab;
+                  const session = tab && appState.sessions[tab.current.documentId];
+                  return tab &&
+                    session?.kind === "markdown" &&
+                    !readingMode &&
+                    !locks.has(tab.id) &&
+                    !session.externalChange &&
+                    pendingTab !== tab.id
+                    ? [{ id: tab.id, path: session.path }]
+                    : [];
+                })}
+                onAppend={(mark, id) => collectMarks([mark], id)}
+                onCollect={collectMarks}
+                onOpenNote={readingMode ? undefined : () => void openSingleFile()}
+                onNavigate={(mark) =>
+                  void openDocument(
+                    mark.path,
+                    "current",
+                    mark.anchor || undefined,
+                    undefined,
+                    {
+                      markdownLink: true,
+                      highlightFrom: mark.selection?.from,
+                      bookmark: mark.selection ? undefined : mark,
+                      onHighlightResolved: mark.selection
+                        ? (found) => {
+                            setStaleBookmark((old) =>
+                              found ? (old === mark ? undefined : old) : mark,
+                            );
+                            if (!found)
+                              setStatus({
+                                error: zh
+                                  ? "原文已变化，已保留划线原文"
+                                  : "Text changed. The saved quote was kept.",
+                              });
+                          }
+                        : undefined,
+                    },
+                  )
+                }
+              />
+            ) : sidebarMode === "search" && searchWorkspaces ? (
+              !workspaceSearchVisible && (
+                <WorkspaceSearchPanel
+                  historyLimit={settings.searchHistoryLimit}
+                  locale={locale}
+                  onViewStateChange={setWorkspaceSearchViewState}
+                  workspaces={searchRoots}
+                  appearanceFor={appearanceFor}
+                  search={searchWorkspaces}
+                  viewState={workspaceSearchViewState}
+                  onDock={showWorkspaceSearch}
+                  draftsSearch={draftsSearch}
+                  onOpen={openSearchMatch}
+                  onClose={() => setSidebarMode("files")}
+                  onOpenWorkspace={() => void openWorkspace()}
+                />
+              )
+            ) : sidebarMode === "files" ? (
               <>
+                {settings.showNotebookCovers && (
+                  <NotebookShelf
+                    files={workspaceHistory.recentFiles}
+                    coverStyle={settings.coverStyle}
+                    activePath={activeDocumentPath}
+                    label={zh ? "最近笔记" : "Recent notes"}
+                    onOpen={(path) => void openDocument(path, "newForeground")}
+                  />
+                )}
                 {settings.showFavorites && (
                   <FavoritesPanel
                     paths={favorites}
@@ -4609,6 +6962,7 @@ export function AppShell({
                   <div className="workspace-roots">
                     {workspaces.map((item) => {
                       const isActive = item.selection.path === workspace?.path;
+                      if (focusedRoot && !isActive) return null;
                       return (
                         <section
                           className={
@@ -4619,7 +6973,33 @@ export function AppShell({
                           key={item.selection.path}
                         >
                           <WorkspaceTree
+                            appearance={appearanceFor(item.selection.path)}
+                            onStyle={() => editWorkspaceStyle(item.selection)}
+                            views={treeViews}
                             favoritePaths={settings.showFavorites ? favorites : undefined}
+                            onFavoriteFolder={
+                              settings.showFavorites
+                                ? (paths) => {
+                                    const added = paths.filter(
+                                      (path) => !isFavorite(favorites, path),
+                                    );
+                                    const next = normalizeFavorites(
+                                      [...favorites, ...added],
+                                      adapter.kind === "demo",
+                                    );
+                                    if (next.length !== favorites.length + added.length) {
+                                      setStatus(favoriteCopy.limit);
+                                      return;
+                                    }
+                                    setFavorites(next);
+                                    setStatus(
+                                      zh
+                                        ? `已新增 ${added.length} 篇收藏`
+                                        : `Added ${added.length} favorites`,
+                                    );
+                                  }
+                                : undefined
+                            }
                             onToggleFavorite={
                               settings.showFavorites ? toggleFileFavorite : undefined
                             }
@@ -4627,8 +7007,24 @@ export function AppShell({
                               workspaceHistory,
                               item.selection.path,
                             )}
-                            onShowHiddenChange={(path, visible) =>
-                              void changeWorkspaceHiddenFiles(path, visible)
+                            mode={getWorkspaceTreeMode(
+                              workspaceHistory,
+                              item.selection.path,
+                            )}
+                            onModeChange={(path, mode) =>
+                              void changeWorkspaceView(path, { mode })
+                            }
+                            onAttachmentHint={hintAttachment}
+                            onAttachment={(node) =>
+                              void openTreeAttachment(item.selection.path, node)
+                            }
+                            onShowHiddenChange={(path, showHidden) =>
+                              void changeWorkspaceView(path, { showHidden })
+                            }
+                            onCleanupImages={
+                              adapter.scanUnusedImages && adapter.trashUnusedImages
+                                ? setCleanupRoot
+                                : undefined
                             }
                             onImageSettings={() =>
                               setImageSettingsWorkspace(item.selection)
@@ -4660,6 +7056,34 @@ export function AppShell({
                             onActivateWorkspace={activateWorkspace}
                             onCloseWorkspace={() => removeWorkspace(item.selection)}
                             onCopyPath={copyPath}
+                            nestedRoots={workspaces.map((w) => w.selection.path)}
+                            onMoveFile={
+                              adapter.moveWorkspaceMarkdown && !readingMode
+                                ? async (node, directory) => {
+                                    try {
+                                      await renameWorkspaceEntry(
+                                        item.selection,
+                                        node,
+                                        node.name,
+                                        directory,
+                                      );
+                                    } catch (error) {
+                                      setStatus({ error: readableError(error) });
+                                    }
+                                  }
+                                : undefined
+                            }
+                            onDuplicate={
+                              adapter.duplicateWorkspaceFile && !readingMode
+                                ? (node, name) =>
+                                    createWorkspaceFile(
+                                      item.selection,
+                                      node.path,
+                                      name,
+                                      node,
+                                    )
+                                : undefined
+                            }
                             onCreateFile={(directoryPath, requestedFileName) =>
                               createWorkspaceFile(
                                 item.selection,
@@ -4675,6 +7099,12 @@ export function AppShell({
                                       directoryPath,
                                       folderName,
                                     )
+                                : undefined
+                            }
+                            onRename={
+                              adapter.renameWorkspaceEntry
+                                ? (node, name) =>
+                                    renameWorkspaceEntry(item.selection, node, name)
                                 : undefined
                             }
                             onDeleteRequested={(node) =>
@@ -4697,14 +7127,17 @@ export function AppShell({
                               activateWorkspace(item.selection.path);
                               void openDocument(path, "newForeground");
                             }}
-                            onQuickOpen={() => {
+                            onQuickOpen={(directory) => {
+                              setQuickScope(directory);
                               activateWorkspace(item.selection.path);
                               setQuickOpenQuery("");
+                              setTabsOnly(false);
                               setQuickOpenVisible(true);
                             }}
                             onReveal={revealInFileManager}
                             rootActive={isActive}
                             rootName={item.selection.name}
+                            rootParent={workspaceCaptions.get(item.selection.path)}
                             rootPath={item.selection.path}
                           />
                         </section>
@@ -4715,9 +7148,20 @@ export function AppShell({
                   <div className="sidebar-empty">
                     <FolderIcon className="sidebar-empty__icon" />
                     <p className="sidebar-empty__title">{t("sidebar.noWorkspace")}</p>
+                    {sidebarFolder && (
+                      <button
+                        className="sidebar-empty__action"
+                        disabled={busy}
+                        onClick={() => void openFolderAsWorkspace(sidebarFolder)}
+                        aria-description={sidebarFolder.path}
+                        type="button"
+                      >
+                        {t("workspace.openContainingFolder")}
+                      </button>
+                    )}
                     <button
                       className="sidebar-empty__action"
-                      onClick={openWorkspace}
+                      onClick={() => void openWorkspace()}
                       type="button"
                     >
                       {t("welcome.openWorkspace")}
@@ -4727,11 +7171,34 @@ export function AppShell({
               </>
             ) : activeSession?.kind === "markdown" && activeTab ? (
               <Outline
+                maxDepth={settings.outlineDepth}
+                views={outlineViews}
+                tabId={activeTab.id}
+                editorKey={activeSession.editorKey}
+                key={activeTab.id + ":" + activeSession.editorKey}
+                locale={locale}
+                host={
+                  pendingTab === activeTab.id && editorMode === "visual"
+                    ? undefined
+                    : activeEditorHost
+                }
+                mode={editorMode}
                 emptyLabel={t("outline.noHeadings")}
                 label={t("outline.document")}
                 lineLabel={outlineLineLabel}
+                copyLabel={t("outline.copySection")}
+                onMark={toggleMark}
+                onCopyLink={copyMark}
+                path={isUntitledPath(activeSession.path) ? undefined : activeSession.path}
+                marked={marksByPath.get(activeSession.path)}
+                onCopySection={copySection}
                 markdown={activeSession.text}
                 onNavigate={navigateOutline}
+                onMoveFailed={
+                  readingMode || activeLocked || pendingTab === activeTab.id
+                    ? undefined
+                    : outlineMoveFailed
+                }
               />
             ) : (
               <div className="sidebar-empty">
@@ -4748,6 +7215,20 @@ export function AppShell({
                 ? t("sidebar.documents", { count: allWorkspaceFiles.length })
                 : t("sidebar.localWorkspace")}
             </span>
+            {activeSession?.kind === "markdown" &&
+              workspaces.length > 0 &&
+              !isUntitledPath(activeSession.path) && (
+                <button
+                  className="sidebar__backlinks"
+                  type="button"
+                  onClick={() => {
+                    setCheckingLinks(false);
+                    setBacklinkPath(activeSession.path);
+                  }}
+                >
+                  {locale === "zh-CN" ? "反向引用" : "Backlinks"}
+                </button>
+              )}
             <span
               className="sidebar__privacy"
               title={adapter.kind === "demo" ? undefined : t("status.localFilesHint")}
@@ -4766,14 +7247,19 @@ export function AppShell({
       >
         <RestoreNotice
           locale={locale}
-          entries={restoreIssues}
+          entries={restoreDismissed ? [] : restoreIssues}
           pendingPaths={restorePending}
+          onRelocate={
+            sessionRestored && workspaceRestored
+              ? (entry) => void retryRestore(entry, true)
+              : undefined
+          }
           onRetry={(entry) => void retryRestore(entry)}
           onForget={forgetRestore}
           onChooseWorkspace={() => void openWorkspace()}
           onDismiss={() => {
-            restoreNoticeDismissedRef.current = true;
-            setRestoreIssues([]);
+            recoveryRequest.current++;
+            setRestoreDismissed(true);
           }}
         />
         <div className="workspace-panes">
@@ -4796,6 +7282,23 @@ export function AppShell({
                     path: tab.current.path,
                     dirty: tabDirtyDocumentIds(appState, tab).length > 0,
                     preview: tab.preview,
+                    locked: locks.has(tab.id),
+                    lockAction: {
+                      label: locks.has(tab.id)
+                        ? zh
+                          ? "解除标签只读"
+                          : "Unlock tab"
+                        : zh
+                          ? "仅此标签只读"
+                          : "Lock this tab",
+                      run: () => toggleTabLock(tab.id),
+                    },
+                    externalWarning: appState.sessions[tab.current.documentId]
+                      ?.externalChange
+                      ? locale === "zh-CN"
+                        ? "外部文件发生变化"
+                        : "File changed on disk"
+                      : undefined,
                   }))}
                   activeTabId={group.activeTab?.id ?? null}
                   focused={appState.activeEditorGroupId === group.id}
@@ -4805,28 +7308,17 @@ export function AppShell({
                   }))}
                   draggedTabId={draggedTabId}
                   onDragTabChange={setDraggedTabId}
-                  onActivate={(tabId) => {
-                    const state = appStateRef.current;
-                    const group = state.editorGroups.find((item) =>
-                      item.tabIds.includes(tabId),
-                    );
-                    if (group && group.activeTabId !== tabId) {
-                      // Selecting another page is newer navigation, even within
-                      // the same split. Do not let its previous disk read win.
-                      documentOpenRequestsRef.current.set(
-                        group.id,
-                        (documentOpenRequestsRef.current.get(group.id) ?? 0) + 1,
-                      );
-                    }
-                    commitAction(activateTab(tabId));
-                  }}
+                  onActivate={selectOpenTab}
+                  onListTabs={visibleTabs > 1 ? openTabsList : undefined}
+                  listLabel={locale === "zh-CN" ? "已打开的标签页" : "Open tabs"}
                   onClose={(tabId) => {
                     requestTabClose([tabId]);
                   }}
                   onCloseMultiple={(tabId, scope) =>
                     requestTabClose(tabsToClose(appStateRef.current, tabId, scope))
                   }
-                  onNew={() => newDocument("markdown", group.id)}
+                  onNew={readingMode ? undefined : () => newDocument("markdown", group.id)}
+                  fileActions={tabFileActions}
                   onKeepOpen={(tabId) => commitAction(keepTabOpen(tabId))}
                   onSplitRight={(tabId) =>
                     commitAction(
@@ -4848,9 +7340,14 @@ export function AppShell({
                     tabActions: t("tabs.actions"),
                     splitRight: t("tabs.splitRight"),
                     keepOpen: t("tabs.keepOpen"),
+                    previewHint: t("tabs.previewHint"),
                     moveTo: (label) => t("tabs.moveToGroup", { group: label }),
                     close: t("common.close"),
-                    closeAll: t("tabs.closeAll"),
+                    closeAll: focusedRoot
+                      ? zh
+                        ? "关闭当前工作区的标签页"
+                        : "Close workspace tabs"
+                      : t("tabs.closeAll"),
                     closeLeft: t("tabs.closeLeft"),
                     closeRight: t("tabs.closeRight"),
                   }}
@@ -4861,9 +7358,11 @@ export function AppShell({
                 <Welcome
                   adapterKind={adapter.kind}
                   busy={busy}
-                  onNewDocument={() => newDocument("markdown", groupId)}
+                  onNewDocument={
+                    readingMode ? undefined : () => newDocument("markdown", groupId)
+                  }
                   onOpenFile={() => void openSingleFile()}
-                  onOpenWorkspace={openWorkspace}
+                  onOpenWorkspace={() => void openWorkspace()}
                 />
               )}
             />
@@ -4871,47 +7370,39 @@ export function AppShell({
         </div>
 
         {quickOpenVisible && (
-          <div
-            className="quick-open-backdrop"
-            onMouseDown={() => setQuickOpenVisible(false)}
-          >
-            <section
-              aria-label={t("quickOpen.title")}
-              className="quick-open"
-              onMouseDown={(event) => event.stopPropagation()}
-            >
-              <label>
-                <SearchIcon />
-                <input
-                  autoFocus
-                  onChange={(event) => setQuickOpenQuery(event.target.value)}
-                  placeholder={t("quickOpen.placeholder")}
-                  value={quickOpenQuery}
-                />
-                <kbd>Esc</kbd>
-              </label>
-              <div className="quick-open__results">
-                {quickOpenFiles.slice(0, 40).map(({ node, workspace: owner }) => (
-                  <button
-                    key={node.path}
-                    onClick={() => {
-                      activateWorkspace(owner.path);
-                      void openDocument(node.path);
-                    }}
-                    type="button"
-                  >
-                    <span>{node.name}</span>
-                    <small>
-                      {workspaces.length > 1
-                        ? `${owner.name} / ${node.relativePath}`
-                        : node.relativePath}
-                    </small>
-                  </button>
-                ))}
-                {quickOpenFiles.length === 0 && <p>{t("quickOpen.noResults")}</p>}
-              </div>
-            </section>
-          </div>
+          <QuickOpen
+            files={quickOpenFiles}
+            workspaces={workspaces}
+            multipleRoots={workspaces.length > 1}
+            tabsOnly={tabsOnly}
+            query={tabsOnly ? tabQuery : quickOpenQuery}
+            scope={quickScope ? fileName(quickScope) : undefined}
+            onExpand={openGlobalQuick}
+            onLayouts={
+              adapter.kind === "tauri" && !busy && sessionRestored && workspaceRestored
+                ? () => {
+                    setQuickOpenVisible(false);
+                    setLayoutsOpen(true);
+                  }
+                : undefined
+            }
+            onQuery={tabsOnly ? setTabQuery : setQuickOpenQuery}
+            onDismiss={() => setQuickOpenVisible(false)}
+            onOpen={async ({ node, tabId }) => {
+              if (tabId) {
+                selectOpenTab(tabId);
+                return;
+              }
+              // openDocument activates the owning root after a successful read.
+              let failure: string | undefined;
+              await openDocument(node.path, "current", undefined, undefined, {
+                onOpenError: (message) => {
+                  failure = message;
+                },
+              });
+              return failure;
+            }}
+          />
         )}
 
         {localPreview && (
@@ -4929,7 +7420,7 @@ export function AppShell({
             }}
           >
             {localPreview.loading ? (
-              <div className="local-file-preview-popover__message">
+              <div className="local-file-preview-popover__message" role="status">
                 {locale === "zh-CN" ? "正在读取本地文件…" : "Reading local file…"}
               </div>
             ) : localPreview.preview ? (
@@ -4993,20 +7484,63 @@ export function AppShell({
           }}
         />
       )}
+      {backlinkPath && backlinkPath === activeDocumentPath && (
+        <Backlinks
+          name={fileName(backlinkPath)}
+          locale={locale}
+          inspect={checkingLinks}
+          scan={checkingLinks ? inspectCurrentLinks : scanBacklinks}
+          onClose={() => setBacklinkPath(null)}
+          onOpen={(link) => {
+            setBacklinkPath(null);
+            if (
+              checkingLinks &&
+              activeSession &&
+              activeTab &&
+              link.path === activeSession.path
+            ) {
+              const position = sourcePositionAtLine(
+                activeSession.text,
+                link.line,
+                link.column,
+              );
+              setEditorRevealForTab(activeTab.id, {
+                documentId: activeSession.id,
+                position,
+                semanticPosition: semanticPositionFromMarkdown(
+                  activeSession.text,
+                  position,
+                ),
+                requestId: revealCounter.current++,
+              });
+              return;
+            }
+            void openDocument(link.path, "current", undefined, link.line, {
+              treePreview: true,
+              searchColumn: link.column,
+              searchHit: link.hit,
+            });
+          }}
+        />
+      )}
       {workspaceSearchVisible && searchWorkspaces && (
         <WorkspaceSearchDialog
+          onDock={() => {
+            setSidebarCollapsed(false);
+            setSidebarMode("search");
+            setWorkspaceSearchVisible(false);
+          }}
           historyLimit={settings.searchHistoryLimit}
           locale={locale}
           onViewStateChange={setWorkspaceSearchViewState}
           workspaces={searchRoots}
+          appearanceFor={appearanceFor}
           search={searchWorkspaces}
           viewState={workspaceSearchViewState}
+          draftsSearch={draftsSearch}
           onOpen={(match) => {
             setWorkspaceSearchVisible(false);
-            void openDocument(match.path, "current", undefined, match.line, {
-              treePreview: true,
-              searchColumn: match.column,
-            });
+            openSearchMatch(match);
           }}
           onOpenWorkspace={() => {
             setWorkspaceSearchVisible(false);
@@ -5015,15 +7549,170 @@ export function AppShell({
           onClose={() => setWorkspaceSearchVisible(false)}
         />
       )}
+      {layoutsOpen && (
+        <LayoutDialog
+          zh={zh}
+          onClose={() => {
+            recoveryRequest.current++;
+            setLayoutsOpen(false);
+          }}
+          capture={() => {
+            const state = appStateRef.current;
+            const snapshot = buildSessionSnapshot(state, {
+              workspacePaths: [],
+              activeWorkspacePath: null,
+            });
+            return snapshot.groups.reduce((n, g) => n + g.tabs.length, 0) ===
+              state.tabOrder.length
+              ? snapshot
+              : null;
+          }}
+          isOpen={(snapshot) => !!findOpenLayout(appState, snapshot)}
+          onOpen={async (snapshot, mode) => {
+            if (mode !== "append") {
+              const match = findOpenLayout(appStateRef.current, snapshot);
+              if (match) {
+                if (match.tabId) selectOpenTab(match.tabId);
+                else commitAction(activateEditorGroup(match.groupId));
+                return null;
+              }
+              if (mode === "locate")
+                return zh ? "分屏已变化，请重试" : "Layout changed. Try again.";
+            }
+            const live = appStateRef.current;
+            const groups = live.editorGroups.filter(
+              (g) => g.tabIds.length || g.keepEmpty,
+            ).length;
+            const tabs = snapshot.groups.reduce((n, g) => n + g.tabs.length, 0);
+            if (groups + snapshot.groups.length > MAX_SESSION_GROUPS)
+              return zh
+                ? `当前 ${groups} 组，最多可打开 ${MAX_SESSION_GROUPS} 组`
+                : `${groups} groups open. Limit: ${MAX_SESSION_GROUPS}.`;
+            if (live.tabOrder.length + tabs > MAX_SESSION_TABS)
+              return zh
+                ? `当前 ${live.tabOrder.length} 个标签，最多可打开 ${MAX_SESSION_TABS} 个`
+                : `${live.tabOrder.length} tabs open. Limit: ${MAX_SESSION_TABS}.`;
+            const request = ++recoveryRequest.current;
+            const valid = () =>
+              request === recoveryRequest.current &&
+              !nativeCloseCommittedRef.current &&
+              !renameInFlight.current;
+            const restored = await reopenSessionSnapshot(snapshot, adapter, valid);
+            if (!restored || !valid())
+              return zh ? "窗口已变化，请重试" : "Window changed. Try again.";
+            if (restored.skippedPaths.length)
+              return (
+                (zh ? "以下文件不可用，未打开分屏 " : "Layout unavailable. Check ") +
+                restored.skippedPaths.slice(0, 4).join(" · ")
+              );
+            const state = appStateRef.current;
+            const next = commitAction({
+              type: "session/add-layout",
+              state: restored.state,
+              prefix: "layout-" + groupCounter.current++ + "-",
+            });
+            if (next === state) return zh ? "未能打开分屏" : "Cannot open layout";
+            return null;
+          }}
+        />
+      )}
+      {versionsOpen && (
+        <VersionDialog
+          current={activeSession?.text}
+          path={activeDocumentPath}
+          zh={zh}
+          onClose={() => setVersionsOpen(false)}
+          onRestore={(value) => {
+            setVersionsOpen(false);
+            newDocument("markdown", undefined, {
+              id: "local-version",
+              title: zh ? "历史版本" : "Recovered",
+              description: "",
+              markdown: value,
+            });
+          }}
+        />
+      )}
+      {cleanupRoot && (
+        <UnusedImages
+          root={cleanupRoot}
+          workspaceName={
+            workspaces.find((item) => item.selection.path === cleanupRoot)?.selection.name
+          }
+          adapter={adapter}
+          zh={zh}
+          close={() => setCleanupRoot(undefined)}
+          scope={() => {
+            const paths = workspacesRef.current.map((w) => w.selection.path);
+            if (
+              !paths.includes(cleanupRoot) ||
+              saveQueuesRef.current.size ||
+              pendingImageWrites.current ||
+              [...composingEditors.current.values()].some((el) => isActiveEditorSurface(el))
+            )
+              return;
+            return {
+              roots: [cleanupRoot, ...paths.filter((p) => p !== cleanupRoot)],
+              openTexts: Object.values(appStateRef.current.sessions)
+                .filter((s) => s.kind === "markdown")
+                .map((s) => s.text),
+            };
+          }}
+        />
+      )}
+      {inventory && (
+        <NoteImages
+          request={inventory}
+          zh={zh}
+          adapter={adapter}
+          copy={copyPath}
+          reveal={revealInFileManager}
+          close={(count) => {
+            setInventory(null);
+            if (count)
+              setStatus(
+                zh
+                  ? "已归集 " + count + " 张图片，原图保留"
+                  : "Collected " + count + " images. Originals kept.",
+              );
+          }}
+        />
+      )}
+      {imageChoice && <ImageCollection choice={imageChoice} zh={zh} />}
       {exportFormat && (
         <ExportDialog
+          key={activeSession?.editorKey}
+          chapters={Array.from(
+            new Set(appState.tabOrder.map((id) => appState.tabs[id]!.current.documentId)),
+          ).flatMap((id) => {
+            const session = appState.sessions[id];
+            return session &&
+              session.kind === "markdown" &&
+              session.mode !== "sourceOnly" &&
+              session.id !== activeSession?.id &&
+              !isUntitledPath(session.path)
+              ? [
+                  {
+                    title: fileName(session.path).replace(/\.(md|markdown)$/iu, ""),
+                    documentPath: session.path,
+                    content: session.text,
+                  },
+                ]
+              : [];
+          })}
+          content={activeSession?.text}
+          path={
+            activeDocumentPath && !isUntitledPath(activeDocumentPath)
+              ? activeDocumentPath
+              : undefined
+          }
           locale={locale}
           initialFormat={exportFormat}
           pdfAvailable={Boolean(adapter.exportPdf && getPlatform() === "mac")}
           onClose={() => setExportFormat(null)}
-          onExport={(format, allowRemoteImages) => {
+          onExport={(format, allowRemoteImages, extras) => {
             setExportFormat(null);
-            void exportActiveDocument(format, allowRemoteImages);
+            void exportActiveDocument(format, allowRemoteImages, extras);
           }}
         />
       )}
@@ -5050,8 +7739,26 @@ export function AppShell({
           }))}
         />
       ) : null}
-      <SettingsDialog open={settingsVisible} onClose={() => setSettingsVisible(false)} />
-      {helpVisible && <HelpDialog onClose={() => setHelpVisible(false)} />}
+      <SettingsDialog
+        open={settingsVisible}
+        initialSection={
+          settingsPage && settingsPage !== "default" ? settingsPage : undefined
+        }
+        onClose={() => setSettingsPage(null)}
+        onAbout={openAbout}
+        workspaceName={workspace?.name}
+        onImages={
+          workspace
+            ? () => {
+                setSettingsPage(null);
+                setImageSettingsWorkspace(workspace);
+              }
+            : undefined
+        }
+      />
+      {helpTopic && (
+        <HelpDialog initialTopic={helpTopic} onClose={() => setHelpTopic(null)} />
+      )}
       {aboutVisible && (
         <AboutDialog
           onCheckForUpdate={adapter.checkForUpdate?.bind(adapter)}
@@ -5063,12 +7770,14 @@ export function AppShell({
         updatePromptReady &&
         !pendingCloseRequest &&
         !pendingWorkspaceDelete &&
+        !cleanupRoot &&
         !imageSettingsWorkspace &&
         !settingsVisible &&
         !aboutVisible &&
         !helpVisible &&
         !mobileAccessVisible &&
         !templateVisible &&
+        !backlinkPath &&
         !workspaceSearchVisible &&
         !exportFormat &&
         !visual &&
@@ -5095,6 +7804,21 @@ export function AppShell({
             }}
           />
         )}
+      {styleTarget && (
+        <WorkspaceStyle
+          zh={zh}
+          name={styleTarget.name}
+          parent={workspaceCaptions.get(styleTarget.path)}
+          initial={appearanceFor(styleTarget.path)}
+          onClose={closeWorkspaceStyle}
+          onApply={(appearance) => {
+            setWorkspaceHistory((current) =>
+              setWorkspaceAppearance(current, styleTarget.path, appearance),
+            );
+            closeWorkspaceStyle();
+          }}
+        />
+      )}
       {imageSettingsWorkspace && (
         <WorkspaceImageSettingsDialog
           key={imageSettingsWorkspace.path}
@@ -5138,6 +7862,7 @@ export function AppShell({
           onClose={() => setImageSettingsWorkspace(null)}
         />
       )}
+      {renamePrompt && <RenameLinksDialog prompt={renamePrompt} />}
       {pendingCloseRequest && (
         <UnsavedCloseDialog
           dirtyPaths={closingDirtyDocumentIds(appState, pendingCloseRequest).flatMap(
@@ -5167,6 +7892,42 @@ export function AppShell({
         />
       )}
       <EditorContextMenu
+        selectionActions={
+          selectedMark === "tooLong"
+            ? [
+                {
+                  label: zh ? "划线和摘录最多 2,000 字" : "Select up to 2,000 characters",
+                  run: () =>
+                    setStatus({ error: zh ? "请缩短选中文字" : "Shorten the selection" }),
+                },
+              ]
+            : selectedMark
+              ? [
+                  {
+                    label: marks.some((m) => sameMark(m, selectedMark))
+                      ? zh
+                        ? "移除划线"
+                        : "Remove highlight"
+                      : zh
+                        ? "划线并加入书签"
+                        : "Highlight locally",
+                    run: () => toggleMark(selectedMark),
+                  },
+                  ...(selectedMark.anchor
+                    ? [
+                        {
+                          label: zh ? "收藏所在章节" : "Bookmark this section",
+                          run: () => addSectionBookmark(selectedMark),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: zh ? "摘录到新笔记" : "Excerpt to new note",
+                    run: () => createExcerpt(selectedMark),
+                  },
+                ]
+              : []
+        }
         actions={{
           revealImage: async ({ image }) => {
             if (image?.localPath) await revealInFileManager(image.localPath);
@@ -5179,17 +7940,27 @@ export function AppShell({
         readOnly={contextMenu.readOnly}
       />
 
-      <footer className="status-bar" role="status" aria-live="polite">
+      <footer
+        className="status-bar"
+        role="status"
+        aria-live="polite"
+        data-failed={!!activeStatusFailure || undefined}
+      >
         <span
           className={
             activeStatusFailure
               ? "status-bar__state status-bar__state--error"
               : "status-bar__state"
           }
-          title={activeStatusFailure ?? (activeSession?.dirty ? t("tabs.unsaved") : status)}
+          title={statusText}
         >
-          <span className="status-bar__dot" aria-hidden="true" />
-          {activeStatusFailure ?? (activeSession?.dirty ? t("tabs.unsaved") : status)}
+          {focusMode &&
+          activeStatusFailure &&
+          activeSession &&
+          (activeSaveFailure || activeImagePasteFailure || activeExportFailure)
+            ? fileName(activeSession.path) + " · "
+            : null}
+          {statusText}
         </span>
         {activeSession ? (
           <DocumentStatisticsStatus
@@ -5210,7 +7981,22 @@ export function AppShell({
           <span>{t("status.localFirst")}</span>
         )}
         <span className="status-bar__app">
-          {t("app.name")} {APP_VERSION}
+          {versionWarning && (
+            <button
+              type="button"
+              onClick={() => {
+                setVersionWarning(false);
+                setVersionsOpen(true);
+              }}
+            >
+              {zh ? "旧版本未归档" : "Version skipped"}
+            </button>
+          )}
+          {!versionWarning && (
+            <span className="control-caption">
+              {t("app.name")} {APP_VERSION}
+            </span>
+          )}
         </span>
       </footer>
     </div>

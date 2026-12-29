@@ -1,4 +1,4 @@
-import { useId, useState, type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent } from "react";
 
 import { useAppSettings } from "../../app/settings";
 import { getFormattingActionLabel, shortcutLabels } from "../shortcuts/labels";
@@ -25,7 +25,6 @@ export function ShortcutSettings() {
   const [query, setQuery] = useState("");
   const [recording, setRecording] = useState<FormattingAction | null>(null);
   const [error, setError] = useState<RecordingError | null>(null);
-  const guidanceId = useId();
   const needle = query.toLowerCase().trim();
   const actions = FORMATTING_ACTIONS.filter((action) =>
     [
@@ -82,9 +81,9 @@ export function ShortcutSettings() {
 
   return (
     <div className="shortcut-settings" onKeyDownCapture={recordKey}>
-      <p className="shortcut-settings__description">{labels.description}</p>
       <input
         aria-label={labels.search}
+        title={labels.description}
         className="shortcut-settings__search"
         onChange={(event) => {
           setQuery(event.currentTarget.value);
@@ -95,9 +94,6 @@ export function ShortcutSettings() {
         type="search"
         value={query}
       />
-      <p className="shortcut-settings__guidance" id={guidanceId}>
-        {labels.guidance}
-      </p>
       <div className="shortcut-settings__list">
         {actions.map((action) => {
           const name = getFormattingActionLabel(action, settings.locale);
@@ -108,10 +104,12 @@ export function ShortcutSettings() {
             <div className="shortcut-settings__row" key={action}>
               <div className="shortcut-settings__action">
                 <strong>{name}</strong>
-                <small>{labels.default(formatShortcut(DEFAULT_SHORTCUTS[action]))}</small>
+                {binding !== DEFAULT_SHORTCUTS[action] && (
+                  <small>{labels.default(formatShortcut(DEFAULT_SHORTCUTS[action]))}</small>
+                )}
               </div>
               <button
-                aria-describedby={guidanceId}
+                aria-description={labels.guidance}
                 aria-label={labels.recordAction(name)}
                 aria-pressed={active}
                 className="shortcut-settings__binding"
@@ -149,6 +147,7 @@ export function ShortcutSettings() {
                   {labels.reset}
                 </button>
               </div>
+              {active && <p className="shortcut-settings__guidance">{labels.guidance}</p>}
               {issue && (
                 <p className="shortcut-settings__error" role="alert">
                   {issue.kind === "action"

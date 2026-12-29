@@ -1,0 +1,37 @@
+import { expect, it, vi } from "vitest";
+import { installWrappingLinkEditor } from "./linkEditorField";
+
+it("tracks the Crepe link dialog across remounts without scanning the document on redraw", async () => {
+  const root = document.createElement("div");
+  const dispose = installWrappingLinkEditor(root, "链接地址");
+  const shell = document.createElement("div");
+  shell.className = "milkdown";
+  const body = document.createElement("div");
+  body.className = "ProseMirror";
+  const dialog = document.createElement("div");
+  dialog.className = "milkdown-link-edit";
+  const input = document.createElement("input");
+  input.className = "input-area";
+  dialog.append(input);
+  shell.append(body, dialog);
+  root.append(shell);
+  await Promise.resolve();
+  await Promise.resolve();
+  const field = dialog.querySelector("textarea")!;
+  expect(field.placeholder).toBe("链接地址");
+  const scan = vi.spyOn(dialog, "querySelectorAll");
+  body.append(document.createElement("span"));
+  await Promise.resolve();
+  expect(scan).not.toHaveBeenCalled();
+  input.setAttribute("value", "./文件.md");
+  await Promise.resolve();
+  expect(field.value).toBe("./文件.md");
+  dialog.remove();
+  await Promise.resolve();
+  expect(field.parentNode).toBeNull();
+  shell.append(dialog);
+  await Promise.resolve();
+  expect(dialog.querySelector("textarea")?.value).toBe("./文件.md");
+  dispose();
+  expect(dialog.querySelector("textarea")).toBeNull();
+});

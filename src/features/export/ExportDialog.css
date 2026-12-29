@@ -1,32 +1,38 @@
 .export-dialog {
-  box-sizing: border-box;
-  width: min(540px, calc(100vw - 48px));
-  max-height: calc(100vh - 64px);
-  overflow: auto;
-  padding: 26px;
-  border: 1px solid var(--line-200);
-  border-radius: 12px;
-  color: var(--ink-950);
-  background: var(--paper-1);
-  box-shadow: 0 18px 60px #0002;
-  font: 13px/1.65 var(--font-ui);
+  display: flex;
+  flex-direction: column;
 }
-.export-dialog h2 {
-  font-size: 19px;
-  margin: 0 0 18px;
+.export-dialog .dialog-heading {
+  padding-bottom: 12px;
+  flex-wrap: wrap;
+}
+.export-dialog__page {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-inline: -6px;
+  padding-inline: 6px;
+}
+.export-dialog .dialog-actions {
+  margin-top: 8px;
+}
+.export-dialog__page > p {
+  color: var(--ink-600);
+  margin: 8px 0 14px;
+}
+.export-dialog__page > p.export-dialog__note {
+  margin: -5px 0 6px 24px;
 }
 .export-dialog__format {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-200);
 }
-.export-dialog select {
+.export-dialog .choice-menu {
   min-width: 130px;
-  padding: 6px;
-  background: var(--paper-2);
-  color: inherit;
-  border: 1px solid var(--line-200);
-  border-radius: 5px;
 }
 .export-dialog__remote {
   display: flex;
@@ -35,30 +41,91 @@
   padding: 12px 0;
 }
 .export-dialog__remote input {
-  margin-top: 5px;
+  margin: 4px 0 0;
+  accent-color: var(--accent-600);
 }
 .export-dialog__note {
   color: var(--ink-600);
   font-size: 12px;
 }
-.export-dialog footer {
-  display: flex;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding-top: 12px;
+.export-dialog .preview-counts {
+  color: var(--ink-600);
+  font-size: 12px;
 }
-.export-dialog button {
+.export-dialog .preview-counts > div {
+  font-size: 13px;
+  color: var(--ink-900);
+  font-weight: 560;
+}
+.export-dialog .export-dialog__preview {
+  color: var(--surface-selected-ink);
+  background: var(--surface-selected);
+  border-color: transparent;
+}
+.export-dialog .export-dialog__preview:hover:enabled {
+  background: var(--surface-hover);
+}
+.preview-sheet {
+  overflow: hidden;
+  margin: 12px 0;
+  background: white;
+  box-shadow: 0 1px 8px #0002;
+}
+.preview-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0;
+}
+.preview-path {
+  overflow-wrap: anywhere;
+  color: var(--danger-600);
+}
+
+.export-dialog__chapters h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  margin: 0 0 6px;
+  font: 580 13px/1.6 var(--font-ui);
+}
+.export-dialog__chapters h3 span {
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--ink-600);
+  font-variant-numeric: tabular-nums;
+}
+.export-dialog__chapters div {
+  max-height: 152px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  background: var(--paper-1);
   border: 1px solid var(--line-200);
-  padding: 8px 14px;
-  border-radius: 6px;
-  background: var(--paper-2);
-  color: inherit;
-  font: inherit;
+  border-radius: 9px;
+}
+.export-dialog__chapters label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  border-radius: 5px;
   cursor: pointer;
 }
-.export-dialog .export-dialog__submit {
-  color: white;
-  background: #5265d8;
-  border-color: #5265d8;
+.export-dialog__chapters label:hover {
+  background: var(--surface-hover);
+}
+.export-dialog__chapters label:has(:checked) {
+  color: var(--surface-selected-ink);
+  background: var(--surface-selected);
+}
+.export-dialog__chapters label:has(:disabled) {
+  cursor: default;
+  color: var(--ink-500);
+}
+.export-dialog__chapters input {
+  margin: 0;
 }

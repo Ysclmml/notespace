@@ -5,55 +5,35 @@
   display: grid;
   place-items: center;
   padding: 28px;
-  background: rgb(27 35 48 / 25%);
+  background: var(--scrim);
 }
 .help-dialog {
   display: flex;
   flex-direction: column;
-  width: min(860px, 100%);
+  --dialog-width: 860px;
   height: min(660px, calc(100dvh - 56px));
+  padding: 0;
   overflow: hidden;
-  border: 1px solid var(--line-300);
-  border-radius: 14px;
-  color: var(--ink-950);
-  background: var(--paper-0);
-  box-shadow: 0 24px 80px rgb(25 36 56 / 24%);
-  font: 14px/1.65 var(--font-ui);
 }
 .help-dialog__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  padding: 21px 26px 18px;
+  padding: 16px 22px;
   border-bottom: 1px solid var(--line-200);
 }
-.help-dialog__header h2 {
-  margin: 0;
-  font-size: 20px;
-}
+
 .help-dialog__header p {
   margin: 3px 0 0;
   color: var(--ink-500);
   font-size: 12px;
 }
-.help-dialog__header > button {
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-700);
-  font-size: 24px;
-}
-.help-dialog__header > button:hover {
-  background: var(--paper-3);
-}
 .help-dialog__layout {
   display: grid;
   flex: 1;
   min-height: 0;
-  grid-template-columns: 172px minmax(0, 1fr);
+  grid-template-columns: 188px minmax(0, 1fr);
 }
 .help-dialog nav {
   display: flex;
@@ -64,8 +44,12 @@
   background: var(--paper-2);
   overflow: auto;
 }
+.help-dialog nav .search-field {
+  flex: none;
+  margin-bottom: 6px;
+}
 .help-dialog nav button {
-  padding: 10px 13px;
+  padding: 7px 11px;
   border: 0;
   border-radius: 7px;
   color: var(--ink-700);
@@ -77,18 +61,18 @@
   background: var(--paper-3);
 }
 .help-dialog nav button[aria-current] {
-  background: var(--accent-100);
-  color: var(--accent-700);
+  background: var(--surface-selected);
+  color: var(--surface-selected-ink);
   font-weight: 600;
 }
 .help-dialog__content {
   min-width: 0;
   overflow: auto;
-  padding: 26px 32px 32px;
+  padding: 20px 26px 26px;
 }
 .help-dialog__content h3 {
   margin: 0 0 7px;
-  font-size: 22px;
+  font-size: 19px;
   line-height: 1.4;
 }
 .help-dialog__content h4 {
@@ -97,6 +81,7 @@
   font-weight: 650;
 }
 .help-dialog__content p {
+  font-size: 14px;
   margin: 0;
   color: var(--ink-700);
   overflow-wrap: anywhere;
@@ -118,6 +103,9 @@
 .help-dialog__shortcuts dd {
   margin: 0;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .help-dialog__shortcuts kbd {
   font: 12px var(--font-ui);

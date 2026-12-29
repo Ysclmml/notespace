@@ -1,3 +1,4 @@
+import { restoreDialogFocus } from "../../app/shell/dialogFocus";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -60,7 +61,9 @@ export function WorkspaceImageSettingsDialog({
     mounted.current = true;
     const returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    formRef.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
+    formRef.current
+      ?.querySelector<HTMLInputElement>("input:checked")
+      ?.focus({ preventScroll: true });
 
     const keyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey) {
@@ -93,7 +96,7 @@ export function WorkspaceImageSettingsDialog({
     return () => {
       mounted.current = false;
       window.removeEventListener("keydown", keyDown, true);
-      if (returnFocus?.isConnected) returnFocus.focus();
+      restoreDialogFocus(returnFocus);
     };
   }, []);
 
@@ -128,7 +131,7 @@ export function WorkspaceImageSettingsDialog({
         aria-describedby={helpId}
         aria-labelledby={titleId}
         aria-modal="true"
-        className="workspace-image-settings"
+        className="dialog-surface workspace-image-settings"
         onSubmit={(event) => {
           event.preventDefault();
           if (!choosingRef.current && (!useCustomDirectory || directoryPath)) {
@@ -154,6 +157,7 @@ export function WorkspaceImageSettingsDialog({
                   setUseCustomDirectory(false);
                   setHasError(false);
                 }}
+                className="dialog-choice"
                 type="radio"
               />
               <span>
@@ -170,6 +174,7 @@ export function WorkspaceImageSettingsDialog({
                   setUseCustomDirectory(true);
                   setHasError(false);
                 }}
+                className="dialog-choice"
                 type="radio"
               />
               <span>
@@ -183,6 +188,7 @@ export function WorkspaceImageSettingsDialog({
               <label>
                 <span>{labels.directoryPath}</span>
                 <textarea
+                  className="dialog-field"
                   placeholder={labels.chooseDirectoryHint}
                   readOnly
                   rows={3}
@@ -190,6 +196,7 @@ export function WorkspaceImageSettingsDialog({
                 />
               </label>
               <button
+                className="dialog-button"
                 aria-busy={choosing}
                 disabled={choosing}
                 onClick={() => void chooseDirectory()}
@@ -205,12 +212,12 @@ export function WorkspaceImageSettingsDialog({
             </p>
           )}
         </div>
-        <footer>
-          <button onClick={onClose} type="button">
+        <footer className="dialog-actions">
+          <button className="dialog-button" onClick={onClose} type="button">
             {labels.cancel}
           </button>
           <button
-            className="workspace-image-settings__save"
+            className="dialog-button dialog-button--primary"
             disabled={choosing || (useCustomDirectory && !directoryPath)}
             type="submit"
           >

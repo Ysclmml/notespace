@@ -1,3 +1,4 @@
+import { visibleInScope } from "../../app/state/workspaceFocus";
 import type { AppState, Tab } from "../../app/state";
 
 export type TabCloseScope = "all" | "left" | "right";
@@ -11,11 +12,14 @@ export interface PendingCloseRequest {
 
 export function tabsToClose(state: AppState, tabId: string, scope: TabCloseScope) {
   if (!state.tabs[tabId]) return [];
-  if (scope === "all") return [...state.tabOrder];
+  const visible = (id: string) => visibleInScope(state, state.tabs[id]!);
+  if (scope === "all") return state.tabOrder.filter(visible);
   const group = state.editorGroups.find((item) => item.tabIds.includes(tabId));
   if (!group) return [];
   const index = group.tabIds.indexOf(tabId);
-  return scope === "left" ? group.tabIds.slice(0, index) : group.tabIds.slice(index + 1);
+  return (
+    scope === "left" ? group.tabIds.slice(0, index) : group.tabIds.slice(index + 1)
+  ).filter(visible);
 }
 
 function documents(tab: Tab) {

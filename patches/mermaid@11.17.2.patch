@@ -1,0 +1,15 @@
+diff --git a/dist/chunks/mermaid.core/chunk-XXDRQBXY.mjs b/dist/chunks/mermaid.core/chunk-XXDRQBXY.mjs
+--- a/dist/chunks/mermaid.core/chunk-XXDRQBXY.mjs
++++ b/dist/chunks/mermaid.core/chunk-XXDRQBXY.mjs
+@@ -5,6 +5,11 @@
+ // src/rendering-util/insertElementsForSize.js
+ import { select } from "d3";
+ var getDiagramElement = /* @__PURE__ */ __name((id, securityLevel) => {
++  // The caller's optional measurement container can be inside a shadow root.
++  if (securityLevel === "strict") {
++    const local = document.getElementById("measure-" + id)?.shadowRoot?.getElementById(id);
++    if (local) return select(local);
++  }
+   let sandboxElement;
+   if (securityLevel === "sandbox") {
+     sandboxElement = select("#i" + id);

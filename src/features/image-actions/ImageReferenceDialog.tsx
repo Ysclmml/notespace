@@ -1,3 +1,4 @@
+import { restoreDialogFocus } from "../../app/shell/dialogFocus";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { translate } from "../../app/i18n";
@@ -25,7 +26,7 @@ export function ImageReferenceDialog({
   const t = (key: Parameters<typeof translate>[1]) => translate(locale, key);
 
   useEffect(() => {
-    sourceRef.current?.focus();
+    sourceRef.current?.focus({ preventScroll: true });
     const keyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey) {
         // Preserve ordinary input clipboard/Undo, but never dispatch application
@@ -53,7 +54,8 @@ export function ImageReferenceDialog({
     window.addEventListener("keydown", keyDown, true);
     return () => {
       window.removeEventListener("keydown", keyDown, true);
-      if (!target.view.isDestroyed && target.view.dom.isConnected) target.view.focus();
+      if (!target.view.isDestroyed)
+        restoreDialogFocus(target.view.dom, { focus: () => target.view.focus() });
     };
   }, [onClose, target]);
 
@@ -69,7 +71,7 @@ export function ImageReferenceDialog({
         aria-describedby={helpId}
         aria-labelledby={titleId}
         aria-modal="true"
-        className="image-reference-dialog"
+        className="dialog-surface image-reference-dialog"
         ref={dialogRef}
         role="dialog"
         onSubmit={(event) => {
@@ -84,6 +86,7 @@ export function ImageReferenceDialog({
         <label>
           {t("imageEdit.source")}
           <textarea
+            className="dialog-field"
             ref={sourceRef}
             rows={3}
             value={source}
@@ -95,22 +98,30 @@ export function ImageReferenceDialog({
         </label>
         <label>
           {t("imageEdit.alt")}
-          <input value={alt} onChange={(event) => setAlt(event.target.value)} />
+          <input
+            className="dialog-field"
+            value={alt}
+            onChange={(event) => setAlt(event.target.value)}
+          />
         </label>
         <label>
           {t("imageEdit.tooltip")}
-          <input value={title} onChange={(event) => setTitle(event.target.value)} />
+          <input
+            className="dialog-field"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+          />
         </label>
         {error && (
           <p className="image-reference-dialog__error" role="alert">
             {t(error === "invalid" ? "imageEdit.invalidAddress" : "imageEdit.stale")}
           </p>
         )}
-        <footer>
-          <button onClick={onClose} type="button">
+        <footer className="dialog-actions">
+          <button className="dialog-button" onClick={onClose} type="button">
             {t("imageEdit.cancel")}
           </button>
-          <button className="image-reference-dialog__apply" type="submit">
+          <button className="dialog-button dialog-button--primary" type="submit">
             {t("imageEdit.apply")}
           </button>
         </footer>

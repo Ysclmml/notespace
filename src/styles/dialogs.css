@@ -1,0 +1,150 @@
+/* Secondary windows share the same controls, including native <dialog>.
+   Only opt-in fields get these styles. Editor and search controls own theirs. */
+.dialog-surface {
+  box-sizing: border-box;
+  width: min(var(--dialog-width, 540px), 100%, calc(100vw - 40px));
+  min-width: 0;
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px 22px;
+  border: 1px solid var(--line-200);
+  border-radius: var(--dialog-radius);
+  color: var(--ink-900);
+  background: var(--paper-0);
+  box-shadow: var(--dialog-shadow);
+  font: 13px/1.6 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+.detail-dialog::backdrop {
+  background: var(--scrim);
+}
+.detail-dialog .dialog-heading {
+  margin-bottom: 10px;
+}
+.dialog-surface h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 620;
+  line-height: 26px;
+  color: var(--ink-950);
+}
+.dialog-heading,
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dialog-heading {
+  justify-content: space-between;
+}
+.dialog-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line-200);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.dialog-close {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-600);
+}
+.dialog-close:hover:enabled {
+  color: var(--ink-950);
+  background: var(--surface-hover);
+}
+.dialog-field {
+  min-width: 0;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-300);
+  border-radius: 8px;
+  background: var(--paper-1);
+  color: var(--ink-950);
+  font: 13px/1.55 var(--font-ui);
+}
+textarea.dialog-field {
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+.dialog-field:focus {
+  outline: none;
+  border-color: var(--accent-600);
+  background: var(--paper-0);
+  box-shadow: inset 0 0 0 0.5px var(--accent-600);
+}
+.dialog-button {
+  min-height: 34px;
+  padding: 5px 13px;
+  border: 1px solid var(--line-200);
+  border-radius: 8px;
+  color: var(--ink-800);
+  background: var(--paper-0);
+  font: 520 13px/1.5 var(--font-ui);
+}
+.dialog-button:hover:enabled {
+  background: var(--surface-hover);
+  color: var(--ink-950);
+}
+.dialog-button--primary {
+  border-color: transparent;
+  background: var(--action);
+  color: white;
+}
+.dialog-button--primary:hover:enabled {
+  background: var(--action-hover);
+  color: white;
+}
+.dialog-button--danger:enabled {
+  color: var(--danger-600);
+}
+.dialog-button--danger:hover:enabled {
+  background: var(--danger-50);
+  color: var(--danger-600);
+}
+.dialog-surface button:disabled,
+.dialog-field:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+/* Keep platform semantics, keyboard interaction and forced-colour fallback. */
+@media (forced-colors: none) {
+  .dialog-choice {
+    appearance: none;
+    width: 15px;
+    height: 15px;
+    flex: none;
+    border: 1px solid var(--ink-500);
+    border-radius: 4px;
+    background-color: var(--paper-0);
+    vertical-align: middle;
+  }
+  .dialog-choice[type="radio"] {
+    border-radius: 50%;
+  }
+  .dialog-choice:checked {
+    background-color: var(--action);
+    border-color: var(--action);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8l3 3 7-7' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  .dialog-choice[type="radio"]:checked {
+    background-image: radial-gradient(circle, white 0 3px, transparent 3.5px);
+  }
+  .dialog-choice:focus-visible {
+    outline: 2px solid var(--accent-600);
+    outline-offset: 2px;
+  }
+  .dialog-choice:disabled {
+    opacity: 0.55;
+  }
+}

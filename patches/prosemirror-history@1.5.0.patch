@@ -1,0 +1,53 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1,3 +1,3 @@
+ import RopeSequence from 'rope-sequence';
+-import { Mapping } from 'prosemirror-transform';
++import { Mapping, Step } from 'prosemirror-transform';
+ import { PluginKey, Plugin } from 'prosemirror-state';
+@@ -374,6 +374,20 @@
+         newGroupDelay: config.newGroupDelay || 500 };
+     return new Plugin({
+         key: historyKey,
++        // In-memory only. Keep document-independent maps and selection bookmarks.
++        snapshotHistory(value) {
++            const save = branch => branch.items.map(item => ({
++                map: item.map, selection: item.selection, mirrorOffset: item.mirrorOffset,
++                step: item.step && item.step.toJSON()
++            }));
++            return [save(value.done), save(value.undone)];
++        },
++        resumeHistory(schema, snapshot) {
++            const read = items => new Branch(RopeSequence.from(items.map(item =>
++                new Item(item.map, item.step && Step.fromJSON(schema, item.step), item.selection, item.mirrorOffset)
++            )), items.filter(item => item.selection).length);
++            return new HistoryState(read(snapshot[0]), read(snapshot[1]), null, 0, -1);
++        },
+         state: {
+             init() {
+                 return new HistoryState(Branch.empty, Branch.empty, null, 0, -1);
+diff --git a/dist/index.cjs b/dist/index.cjs
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -323,6 +323,20 @@
+   };
+   return new prosemirrorState.Plugin({
+     key: historyKey,
++    // In-memory only. Keep document-independent maps and selection bookmarks.
++    snapshotHistory(value) {
++        const save = branch => branch.items.map(item => ({
++            map: item.map, selection: item.selection, mirrorOffset: item.mirrorOffset,
++            step: item.step && item.step.toJSON()
++        }));
++        return [save(value.done), save(value.undone)];
++    },
++    resumeHistory(schema, snapshot) {
++        const read = items => new Branch(RopeSequence.from(items.map(item =>
++            new Item(item.map, item.step && prosemirrorTransform.Step.fromJSON(schema, item.step), item.selection, item.mirrorOffset)
++        )), items.filter(item => item.selection).length);
++        return new HistoryState(read(snapshot[0]), read(snapshot[1]), null, 0, -1);
++    },
+     state: {
+       init: function init() {
+         return new HistoryState(Branch.empty, Branch.empty, null, 0, -1);

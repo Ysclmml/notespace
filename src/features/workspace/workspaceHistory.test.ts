@@ -6,6 +6,9 @@ import {
   forgetOpenWorkspace,
   getWorkspaceImageDirectory,
   getWorkspaceShowHidden,
+  getWorkspaceTreeMode,
+  setWorkspaceTreeMode,
+  setWorkspaceAppearance,
   loadWorkspaceHistory,
   normalizeWorkspaceImageDirectoryPath,
   rememberFile,
@@ -28,6 +31,55 @@ function memoryStorage(): StorageLike & { values: Map<string, string> } {
 }
 
 describe("workspace history", () => {
+  it("stores validated icon and color overrides by path, including same-name roots", () => {
+    const storage = memoryStorage(),
+      a = { path: "/a/docs", name: "docs" },
+      b = { path: "/b/docs", name: "docs" };
+    const initial = rememberWorkspace(rememberWorkspace(emptyWorkspaceHistory, a, 1), b, 2);
+    const themed = setWorkspaceAppearance(
+      setWorkspaceAppearance(initial, a.path, { mark: "mountain", color: "teal" }),
+      b.path,
+      { mark: "sun", color: "amber" },
+    );
+    saveWorkspaceHistory(forgetOpenWorkspace(themed, a.path), storage);
+    const next = rememberWorkspace(loadWorkspaceHistory(storage), a, 3);
+    expect(next.openWorkspaces.map((item) => item.appearance)).toEqual([
+      { mark: "sun", color: "amber" },
+      { mark: "mountain", color: "teal" },
+    ]);
+    saveWorkspaceHistory(setWorkspaceAppearance(next, a.path), storage);
+    storage.setItem(
+      WORKSPACE_HISTORY_STORAGE_KEY,
+      storage.getItem(WORKSPACE_HISTORY_STORAGE_KEY)!.replaceAll("amber", "bogus"),
+    );
+    expect(
+      loadWorkspaceHistory(storage).openWorkspaces.every((item) => !item.appearance),
+    ).toBe(true);
+  });
+  it("remembers the tree mode by path across close and reopen, independently of hidden entries", () => {
+    const storage = memoryStorage();
+    const a = { path: "/first/docs", name: "docs" };
+    const b = { path: "/second/docs", name: "docs" };
+    let state = rememberWorkspace(rememberWorkspace(emptyWorkspaceHistory, a, 1), b, 2);
+    expect(getWorkspaceTreeMode(state, a.path)).toBe("editable");
+    state = setWorkspaceShowHidden(state, a.path, true);
+    state = setWorkspaceTreeMode(
+      setWorkspaceTreeMode(state, a.path, "markdown"),
+      b.path,
+      "all",
+    );
+    saveWorkspaceHistory(forgetOpenWorkspace(state, a.path), storage);
+    state = rememberWorkspace(loadWorkspaceHistory(storage), a, 3);
+    expect(getWorkspaceTreeMode(state, a.path)).toBe("markdown");
+    expect(getWorkspaceShowHidden(state, a.path)).toBe(true);
+    expect(getWorkspaceTreeMode(state, b.path)).toBe("all");
+    expect(getWorkspaceShowHidden(state, b.path)).toBe(false);
+    saveWorkspaceHistory(state, storage);
+    const raw = storage.getItem(WORKSPACE_HISTORY_STORAGE_KEY)!;
+    storage.setItem(WORKSPACE_HISTORY_STORAGE_KEY, raw.replaceAll('"all"', '"unknown"'));
+    expect(getWorkspaceTreeMode(loadWorkspaceHistory(storage), b.path)).toBe("editable");
+  });
+
   it("persists multiple open workspaces, active workspace and recent files", () => {
     const storage = memoryStorage();
     let state = rememberWorkspace(emptyWorkspaceHistory, { path: "/a", name: "A" }, 1);

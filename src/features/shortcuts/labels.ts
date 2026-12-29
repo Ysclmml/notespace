@@ -8,7 +8,7 @@ const actionLabels: Readonly<Record<FormattingAction, readonly [string, string]>
   heading5: ["五级标题", "Heading 5"],
   heading6: ["六级标题", "Heading 6"],
   paragraph: ["正文段落", "Paragraph"],
-  toggleBold: ["粗体", "Bold"],
+  toggleBold: ["加粗", "Bold"],
   toggleItalic: ["斜体", "Italic"],
   toggleInlineCode: ["行内代码", "Inline code"],
   toggleStrike: ["删除线", "Strikethrough"],

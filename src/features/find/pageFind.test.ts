@@ -4,6 +4,15 @@ import { describe, expect, it } from "vitest";
 import { codeFindDecorations, setCodeFindMatches } from "./codeMirrorFind";
 import { findTextMatches, replacementIsSafe } from "./pageFind";
 
+it("matches whole Unicode words and case without changing offsets", () => {
+  expect(
+    findTextMatches("Api api API2 API", "API", { caseSensitive: true, wholeWord: true }),
+  ).toEqual([{ from: 13, to: 16 }]);
+  expect(findTextMatches("中文 中文词", "中文", { wholeWord: true })).toEqual([
+    { from: 0, to: 2 },
+  ]);
+});
+
 describe("current page literal matching", () => {
   it("rejects replacement expansion and assembled large data URIs before editing", () => {
     expect(

@@ -1,0 +1,100 @@
+.sidebar__backlinks {
+  font: inherit;
+  color: var(--ink-600);
+  background: transparent;
+  border: 0;
+  padding: 3px 5px;
+  border-radius: 4px;
+}
+.sidebar__backlinks:hover,
+.backlinks__entry:hover {
+  background: var(--surface-hover);
+  color: var(--ink-950);
+}
+.settings-dialog.confirmation-dialog.backlinks {
+  width: min(640px, calc(100vw - 40px));
+  grid-template-rows: auto auto minmax(0, 1fr);
+  max-height: min(680px, calc(100dvh - 60px));
+}
+.backlinks .settings-dialog__titlebar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.backlinks .settings-dialog__titlebar button {
+  margin-left: auto;
+  flex: none;
+}
+.backlinks h2 {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.backlinks__bar {
+  padding: 14px 22px 0;
+  display: flex;
+  gap: 10px;
+}
+.backlinks__bar button[aria-pressed="true"] {
+  background: var(--surface-selected);
+  color: var(--surface-selected-ink);
+  border-color: transparent;
+}
+.backlinks__bar button {
+  flex: none;
+}
+.backlinks__bar .dialog-field {
+  flex: 1;
+}
+form.backlinks__bar {
+  padding: 0 0 12px;
+}
+@media (max-width: 500px) {
+  .backlinks__bar {
+    flex-wrap: wrap;
+  }
+  .backlinks__bar .search-field {
+    flex-basis: 100%;
+    order: -1;
+  }
+}
+.backlinks .confirmation-dialog__body {
+  padding-top: 12px;
+  overscroll-behavior: contain;
+  min-height: 0;
+  overflow: auto;
+}
+.backlinks .confirmation-dialog__body p {
+  color: var(--ink-500);
+  font-size: 12.5px;
+  margin-bottom: 10px;
+}
+.backlinks__reasons {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-600);
+  font-variant-numeric: tabular-nums;
+}
+.backlinks__entry {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--ink-800);
+  padding: 9px;
+  border-radius: 6px;
+}
+.backlinks__entry strong,
+.backlinks__entry span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+.backlinks__entry span {
+  margin-top: 5px;
+  color: var(--ink-500);
+}

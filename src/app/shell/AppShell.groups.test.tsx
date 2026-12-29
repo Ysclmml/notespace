@@ -290,7 +290,7 @@ describe("AppShell editor groups and preview tabs", () => {
     expect(tab("alpha.json")).toBeVisible();
     fireEvent.click(within(rail()).getByRole("button", { name: "关闭 alpha.json" }));
     fireEvent.click(await screen.findByRole("button", { name: "放弃更改并关闭标签页" }));
-    await screen.findByRole("heading", { name: "把本地文档，当作可以编辑的浏览器。" });
+    await screen.findByRole("heading", { name: "笔记空间" });
     expect(container.querySelectorAll(".editor-tab-panel")).toHaveLength(1);
     await openTree(sidebar, "alpha.json");
     const reopened = await editorView(1);

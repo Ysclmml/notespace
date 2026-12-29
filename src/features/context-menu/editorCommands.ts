@@ -1,3 +1,13 @@
+import { isActiveEditorSurface } from "../editor/editorSurface";
+import {
+  clipboardView,
+  copyVisual,
+  pasteFormats,
+  type PasteFormat,
+} from "../editor/visualClipboard";
+import { EditorView as CodeMirror } from "@codemirror/view";
+import { INSERT_LOCAL_IMAGE } from "../editor/clipboardImage";
+import { markCopiedLinks, writeClipboardSelection } from "../editor/copiedLinks";
 import {
   copyLoadedImage,
   imageMarkdownReference,
@@ -12,6 +22,10 @@ export type EditorContextMenuCommand =
   | "cut"
   | "copy"
   | "paste"
+  | "copyMarkdown"
+  | "copyPlain"
+  | "pasteMarkdown"
+  | "pastePlain"
   | "selectAll"
   | "openLink"
   | "openLinkNewTab"
@@ -35,6 +49,7 @@ export type EditorContextMenuCommand =
   | "codeBlock"
   | "horizontalRule"
   | "insertTable"
+  | "insertLocalImage"
   | "addRowBefore"
   | "addRowAfter"
   | "deleteRow"
@@ -53,6 +68,11 @@ export interface VisualEditorCommandDetail {
     | "cut"
     | "copy"
     | "paste"
+    | "copyMarkdown"
+    | "copyPlain"
+    | "pasteMarkdown"
+    | "pastePlain"
+    | "insertLocalImage"
     | "selectAll"
     | "openLink"
     | "openLinkNewTab"
@@ -100,11 +120,11 @@ export function resolveEditorTarget(target?: EventTarget | null): HTMLElement | 
       : target instanceof Node
         ? target.parentElement
         : null;
-  if (element && isTextSurface(element)) return element;
   const candidate = element?.closest<HTMLElement>(
     'input, textarea, [contenteditable="true"], [contenteditable=""], [contenteditable="false"], .cm-content',
   );
   if (candidate && isTextSurface(candidate)) return candidate;
+  if (element && isTextSurface(element)) return element;
 
   return document.activeElement instanceof HTMLElement &&
     isTextSurface(document.activeElement)
@@ -161,10 +181,15 @@ export function isReadOnlyCodeTarget(target?: EventTarget | null): boolean {
 export function isWritableEditorTarget(target?: EventTarget | null): boolean {
   if (isReadOnlyCodeTarget(target)) return false;
   const editor = resolveEditorTarget(target);
-  if (!editor) return false;
+  if (!editor || editor.closest("[data-parked-visual]")) return false;
   if (isTextControl(editor)) return !editor.disabled && !editor.readOnly;
+  if (editor.matches('[contenteditable="false"],[aria-readonly="true"]')) return false;
   if (editor.matches(".cm-content")) return editor.contentEditable !== "false";
-  return editor.isContentEditable || editor.contentEditable === "true";
+  return (
+    editor.isContentEditable ||
+    editor.contentEditable === "true" ||
+    editor.matches('[contenteditable="true"],[contenteditable=""]')
+  );
 }
 
 function textControlSelection(target: TextControl): {
@@ -251,6 +276,31 @@ async function readClipboard(): Promise<string | null> {
   }
 }
 
+async function readPayload(rich: boolean) {
+  if (rich && navigator.clipboard?.read) {
+    try {
+      const items = await navigator.clipboard.read();
+      const item = items.find(
+        (v) => v.types.includes("text/html") || v.types.includes("text/plain"),
+      );
+      if (!item) return { text: null, html: "" };
+      const read = async (type: string) =>
+        item.types.includes(type) ? (await item.getType(type)).text() : "";
+      const [text, html] = await Promise.all([read("text/plain"), read("text/html")]);
+      if (
+        items.some((i) => i.types.some((t) => t.startsWith("image/"))) &&
+        !text.trim() &&
+        /<img\b/i.test(html)
+      )
+        return { text: null, html: "" };
+      return { text, html };
+    } catch {
+      // Restricted WebViews may still expose text or their native paste action.
+    }
+  }
+  return { text: await readClipboard(), html: "" };
+}
+
 async function copy(target: HTMLElement): Promise<boolean> {
   const selected = isTextControl(target)
     ? textControlSelection(target)?.text
@@ -262,11 +312,22 @@ async function copy(target: HTMLElement): Promise<boolean> {
 }
 
 async function cut(target: HTMLElement): Promise<boolean> {
+  if (!target.isConnected || !isWritableEditorTarget(target)) return false;
   if (isTextControl(target)) {
     const selection = textControlSelection(target);
     if (!selection || selection.start === selection.end) return false;
-    if (!(await writeClipboard(selection.text))) {
-      target.focus();
+    const original = target.value;
+    const copied = await writeClipboard(selection.text);
+    if (
+      !target.isConnected ||
+      !isWritableEditorTarget(target) ||
+      target.value !== original ||
+      target.selectionStart !== selection.start ||
+      target.selectionEnd !== selection.end
+    )
+      return false;
+    if (!copied) {
+      target.focus({ preventScroll: true });
       return execCommand("cut");
     }
 
@@ -278,14 +339,24 @@ async function cut(target: HTMLElement): Promise<boolean> {
   const selection = selectionInside(target);
   const text = selection?.toString() ?? "";
   if (!selection || selection.isCollapsed || !text) return false;
-  if (!(await writeClipboard(text))) {
-    target.focus();
+  const original = selection.getRangeAt(0).cloneRange();
+  const copied = await writeClipboard(text);
+  if (
+    !target.isConnected ||
+    !isWritableEditorTarget(target) ||
+    !sameRange(target, original) ||
+    selection.toString() !== text
+  )
+    return false;
+  if (!copied) {
+    target.focus({ preventScroll: true });
     return execCommand("cut");
   }
 
-  target.focus();
+  target.focus({ preventScroll: true });
+  if (!sameRange(target, original)) return false;
   if (execCommand("delete")) return true;
-  if (isCodeMirrorContent(target)) return false;
+  if (target.matches(".ProseMirror,.cm-content")) return false;
 
   const range = selection.getRangeAt(0);
   range.deleteContents();
@@ -324,20 +395,25 @@ function insertContentEditableText(target: HTMLElement, text: string): boolean {
   return true;
 }
 
-function clipboardPasteEvent(text: string | null): ClipboardEvent {
+function clipboardPasteEvent(text: string | null, html: string): ClipboardEvent {
   let clipboardData: DataTransfer;
   try {
     clipboardData = new DataTransfer();
     if (text) clipboardData.setData("text/plain", text);
+    if (html) clipboardData.setData("text/html", html);
   } catch {
     // Older WebKit builds do not expose a constructible DataTransfer. Editors
     // only need these read-only fields to handle the same paste transaction.
     clipboardData = {
-      types: text ? ["text/plain"] : [],
+      types: [text && "text/plain", html && "text/html"].filter(Boolean),
       items: [],
       files: [],
       getData: (type: string) =>
-        ["text", "text/plain"].includes(type.toLowerCase()) ? (text ?? "") : "",
+        ["text", "text/plain"].includes(type.toLowerCase())
+          ? (text ?? "")
+          : type === "text/html"
+            ? html
+            : "",
     } as unknown as DataTransfer;
   }
 
@@ -356,8 +432,14 @@ function clipboardPasteEvent(text: string | null): ClipboardEvent {
   return event as ClipboardEvent;
 }
 
-function dispatchPaste(target: HTMLElement, text: string | null): boolean {
-  const event = clipboardPasteEvent(text);
+function dispatchPaste(
+  target: HTMLElement,
+  text: string | null,
+  html = "",
+  format: PasteFormat = "auto",
+): boolean {
+  const event = clipboardPasteEvent(text, html);
+  pasteFormats.set(event, format);
   target.dispatchEvent(event);
   return event.defaultPrevented;
 }
@@ -378,9 +460,19 @@ function nativePaste(target: HTMLElement): boolean {
   }
 }
 
-async function paste(target: HTMLElement): Promise<boolean> {
+function sameRange(target: HTMLElement, range?: Range) {
+  const current = selectionInside(target)?.getRangeAt(0);
+  return (
+    current?.startContainer === range?.startContainer &&
+    current?.startOffset === range?.startOffset &&
+    current?.endContainer === range?.endContainer &&
+    current?.endOffset === range?.endOffset
+  );
+}
+
+async function paste(target: HTMLElement, format: PasteFormat = "auto"): Promise<boolean> {
   if (!target.isConnected || !isWritableEditorTarget(target)) return false;
-  const originalText = isTextControl(target) ? target.value : target.textContent;
+  const originalText = isTextControl(target) ? target.value : null;
   const originalSelection = isTextControl(target) ? textControlSelection(target) : null;
   const originalRange = isTextControl(target)
     ? null
@@ -388,25 +480,36 @@ async function paste(target: HTMLElement): Promise<boolean> {
   const documentSurface = target.closest("[data-document-id]");
   const documentId = documentSurface?.getAttribute("data-document-id");
   const originalFocus = target.ownerDocument.activeElement;
+  const view =
+    clipboardView(target) ??
+    (isCodeMirrorContent(target) ? CodeMirror.findFromDOM(target) : null);
+  const model = view?.state;
   let mutated = false;
   const observer = new MutationObserver(() => {
     mutated = true;
   });
-  observer.observe(target, {
-    subtree: true,
-    childList: true,
-    characterData: true,
-    attributes: true,
-  });
-  const text = await readClipboard();
+  if (!model)
+    observer.observe(target, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
+  const { text, html } = await readPayload(
+    format !== "plain" &&
+      (!!clipboardView(target) || !!target.closest(".markdown-editor__source-host")),
+  );
   mutated ||= observer.takeRecords().length > 0;
   observer.disconnect();
   const currentFocus = target.ownerDocument.activeElement;
   if (
     mutated ||
+    (view && (view.state.doc !== model?.doc || view.state.selection !== model.selection)) ||
     !target.isConnected ||
     !isWritableEditorTarget(target) ||
-    (isTextControl(target) ? target.value : target.textContent) !== originalText ||
+    (isTextControl(target)
+      ? target.value !== originalText
+      : !sameRange(target, originalRange ?? undefined)) ||
     target.closest("[data-document-id]") !== documentSurface ||
     documentSurface?.getAttribute("data-document-id") !== documentId ||
     (currentFocus !== originalFocus &&
@@ -429,15 +532,15 @@ async function paste(target: HTMLElement): Promise<boolean> {
     }
     // An image-only/empty clipboard must never delete the selected text.
     if (text === "") return false;
-    target.focus();
+    target.focus({ preventScroll: true });
     if (text === null) return nativePaste(target);
     target.setRangeText(text, selection.start, selection.end, "end");
     dispatchInput(target, "insertFromPaste", text);
     return true;
   }
 
-  target.focus();
-  if (!target.isConnected || target.textContent !== originalText) return false;
+  target.focus({ preventScroll: true });
+  if (!target.isConnected || !isWritableEditorTarget(target)) return false;
   if (originalRange && target.contains(originalRange.commonAncestorContainer)) {
     // Focusing a contenteditable after a menu click can collapse its DOM range.
     // Restore the still-valid source selection before its paste handler runs.
@@ -445,19 +548,20 @@ async function paste(target: HTMLElement): Promise<boolean> {
     selection?.removeAllRanges();
     selection?.addRange(originalRange);
   }
-  if (!text) {
+  if (!text && !html) {
+    if (format !== "auto") return false;
     if (nativePaste(target)) return true;
-    if (!target.isConnected || target.textContent !== originalText) return false;
+    if (!target.isConnected || !isWritableEditorTarget(target)) return false;
     // Empty payloads let Markdown's native image handler inspect the clipboard.
     // There is deliberately no insertText("") or DOM deletion fallback.
     return dispatchPaste(target, null);
   }
-  if (dispatchPaste(target, text)) return true;
+  if (dispatchPaste(target, text, html, format)) return true;
   // PM/CM own parsing, guards and Undo. Never bypass an unhandled/failed paste
   // by mutating their DOM or issuing an insertText command directly.
   if (target.matches(".ProseMirror, .cm-content")) return false;
-  if (!target.isConnected || target.textContent !== originalText) return false;
-  return insertContentEditableText(target, text);
+  if (!target.isConnected || !isWritableEditorTarget(target)) return false;
+  return insertContentEditableText(target, text ?? "");
 }
 
 function selectAll(target: HTMLElement): boolean {
@@ -491,8 +595,11 @@ export async function executeEditorContextMenuCommand(
   }
   if (command === "copyImageAddress")
     return image?.reference ? writeClipboard(image.reference) : false;
-  if (command === "copyImageMarkdown")
-    return image?.reference ? writeClipboard(imageMarkdownReference(image)) : false;
+  if (command === "copyImageMarkdown") {
+    if (!image?.reference) return false;
+    const markdown = imageMarkdownReference(image);
+    return writeClipboardSelection(markdown, markCopiedLinks(image.documentPath, markdown));
+  }
   if (command === "editImage")
     return image?.editable ? dispatchVisualEditorCommand(command, image.element) : false;
   if (command === "revealImage") return false; // Native action supplied by the Shell.
@@ -502,7 +609,8 @@ export async function executeEditorContextMenuCommand(
       image.kind === "image"
         ? image.element
         : image.element.querySelector<HTMLElement>("[data-visual-mermaid-id]");
-    if (!open?.isConnected || open.closest(".visual-viewer")) return false;
+    if (!open || !isActiveEditorSurface(open) || open.closest(".visual-viewer"))
+      return false;
     open.click();
     return true;
   }
@@ -515,7 +623,7 @@ export async function executeEditorContextMenuCommand(
       block?.querySelector<HTMLButtonElement>(".preview-toggle-button")?.click();
     // Vue removes the preview-only class in its queued DOM update.
     await Promise.resolve();
-    if (!source.isConnected) return false;
+    if (!isActiveEditorSurface(source)) return false;
     const editor = source.querySelector<HTMLElement>(".cm-content");
     editor?.focus();
     return true;
@@ -561,6 +669,56 @@ export async function executeEditorContextMenuCommand(
 
   const target = resolveEditorTarget(sourceTarget);
   if (!target) return false;
+  const visual = clipboardView(target);
+  if (command === "insertLocalImage")
+    return (
+      isWritableEditorTarget(target) &&
+      !target.dispatchEvent(
+        new Event(INSERT_LOCAL_IMAGE, { bubbles: true, cancelable: true }),
+      )
+    );
+  if (
+    visual &&
+    (command === "copy" ||
+      command === "cut" ||
+      command === "copyMarkdown" ||
+      command === "copyPlain")
+  ) {
+    return copyVisual(
+      visual,
+      command === "copyPlain" ? "plain" : command === "copyMarkdown" ? "markdown" : "auto",
+      command === "cut",
+    );
+  }
+  if (isCodeMirrorContent(target) && (command === "copy" || command === "cut")) {
+    const view = CodeMirror.findFromDOM(target);
+    if (view) {
+      const state = view.state;
+      if (
+        command === "cut" &&
+        (!isWritableEditorTarget(target) || state.readOnly || view.composing)
+      )
+        return false;
+      const text = state.selection.ranges
+        .map((r) => state.sliceDoc(r.from, r.to))
+        .join("\n");
+      const source = target.closest<HTMLElement>(".markdown-editor--source")?.dataset
+        .documentId;
+      if (!text || !(await writeClipboardSelection(text, markCopiedLinks(source, text))))
+        return false;
+      if (command === "copy") return true;
+      if (
+        !isActiveEditorSurface(view.dom) ||
+        view.state.doc !== state.doc ||
+        !state.selection.eq(view.state.selection) ||
+        view.state.readOnly ||
+        view.composing
+      )
+        return false;
+      view.dispatch({ ...view.state.replaceSelection(""), userEvent: "delete.cut" });
+      return true;
+    }
+  }
 
   switch (command) {
     case "undo":
@@ -568,7 +726,12 @@ export async function executeEditorContextMenuCommand(
     case "redo":
       return historyCommand(target, "redo");
     case "copy":
+    case "copyMarkdown":
+    case "copyPlain":
       return copy(target);
+    case "pastePlain":
+    case "pasteMarkdown":
+      return paste(target, command === "pastePlain" ? "plain" : "markdown");
     case "cut":
       return cut(target);
     case "paste":

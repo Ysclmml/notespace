@@ -1,0 +1,94 @@
+.settings-dialog.confirmation-dialog.rename-links {
+  width: min(560px, calc(100vw - 48px));
+}
+.rename-links .confirmation-dialog__body {
+  padding-block: 14px;
+}
+.rename-links .rename-links__hint,
+.rename-links small {
+  color: var(--ink-600);
+  margin: 4px 0 12px;
+}
+.rename-links .rename-links__warning {
+  margin: 8px 0;
+  color: var(--ink-800);
+  font-weight: 550;
+}
+.rename-links__file {
+  padding: 10px 0;
+  border-top: 1px solid var(--line-200);
+}
+.rename-links__assets {
+  padding-block: 10px;
+  border-block: 1px solid var(--line-200);
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+.rename-links__assets h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 580;
+}
+.rename-links__assets .rename-links__change {
+  margin-left: 0;
+}
+.rename-links__pages {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 6px 0 0 26px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-600);
+}
+.rename-links__pages button {
+  border: none;
+  background: transparent;
+  border-radius: 5px;
+  color: var(--surface-selected-ink);
+  padding: 3px 7px;
+  font: inherit;
+}
+.rename-links__pages button:enabled:hover {
+  background: var(--surface-hover);
+}
+.rename-links__pages button:disabled {
+  color: var(--ink-600);
+  cursor: default;
+}
+.rename-links label {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 10px;
+  cursor: pointer;
+}
+.rename-links input {
+  accent-color: var(--accent-600);
+  margin: 4px 0;
+  width: 14px;
+  height: 14px;
+}
+.rename-links small {
+  margin-left: 8px;
+  font-size: 12px;
+}
+.rename-links__change {
+  margin-left: 26px;
+  display: block;
+  overflow-wrap: anywhere;
+  font: 12px/1.7 var(--font-mono, monospace);
+  color: var(--ink-600);
+}
+.rename-links__change span:last-child {
+  color: var(--accent-700);
+}
+.rename-links .settings-reset-button:first-child {
+  margin-right: auto;
+}
+.rename-links .settings-reset-button:focus-visible {
+  outline-offset: -2px;
+}
+.rename-links .primary-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

@@ -1,3 +1,6 @@
+import { reconcileScope, scopeOwner, switchScope, visibleInScope } from "./workspaceFocus";
+import { pathAfterRename } from "../../features/workspace/renameEntry";
+import { insertInOrder } from "./restoredOrder";
 import type { AppStateAction } from "./actions";
 import { reclaimDocumentHistory } from "./documentRetention";
 import {
@@ -107,15 +110,16 @@ function entryFor(document: OpenDocument, view?: ViewState): HistoryEntry {
 function sessionsWithDocument(
   state: AppState,
   document: OpenDocument,
-): AppState["sessions"] {
+): Pick<AppState, "sessions" | "nextEditorKey"> {
   const { sessions } = state;
   const documentId = documentIdFromPath(document.path);
   const existing = sessions[documentId];
   // A closed clean cache does not own the body. A fresh open must use its disk read.
   if (existing && (existing.dirty || documentIsReferenced(state, documentId)))
-    return sessions;
+    return { sessions, nextEditorKey: state.nextEditorKey };
 
   const session: DocumentSession = {
+    editorKey: state.nextEditorKey,
     id: documentId,
     path: document.path,
     text: document.text,
@@ -127,7 +131,10 @@ function sessionsWithDocument(
     language: document.language ?? "markdown",
   };
 
-  return { ...sessions, [documentId]: session };
+  return {
+    sessions: { ...sessions, [documentId]: session },
+    nextEditorKey: state.nextEditorKey + 1,
+  };
 }
 
 function tabReferencesDocument(tab: Tab, documentId: string): boolean {
@@ -302,13 +309,15 @@ type StateMutationAction = Exclude<
 
 function reduceAppState(state: AppState, action: StateMutationAction): AppState {
   switch (action.type) {
+    case "workspace/scope":
+      return switchScope(state, action.root, action.roots);
     case "tab/open-current": {
       const tab = state.tabs[action.tabId];
       if (!tab) return state;
 
       return {
         ...state,
-        sessions: sessionsWithDocument(state, action.document),
+        ...sessionsWithDocument(state, action.document),
         tabs: {
           ...state.tabs,
           [action.tabId]: {
@@ -332,7 +341,7 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
       const group = state.editorGroups.find((candidate) => candidate.id === groupId);
       if (!group) return state;
 
-      const sessions = sessionsWithDocument(state, action.document);
+      const { sessions, nextEditorKey } = sessionsWithDocument(state, action.document);
       const tabs = { ...state.tabs };
       if (action.preview) {
         for (const tabId of group.tabIds) {
@@ -342,6 +351,9 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
       }
       const tab: Tab = {
         id: action.tabId,
+        ...(state.workspaceFocus && action.document.path.startsWith("untitled://")
+          ? { draftRoot: state.workspaceFocus.root }
+          : {}),
         preview: Boolean(
           action.preview && !sessions[documentIdFromPath(action.document.path)]?.dirty,
         ),
@@ -353,6 +365,7 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
       return withEditorGroups(
         {
           ...state,
+          nextEditorKey,
           sessions,
           tabs: { ...tabs, [action.tabId]: tab },
         },
@@ -403,10 +416,15 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
         .map((id) => state.tabs[id])
         .find((tab) => tab?.preview);
       const replace =
-        previousPreview !== undefined && !tabHasDirtyDocuments(state, previousPreview);
+        previousPreview !== undefined &&
+        (!state.workspaceFocus ||
+          (visibleInScope(state, previousPreview) &&
+            scopeOwner(state.workspaceFocus, action.document.path) ===
+              state.workspaceFocus.root)) &&
+        !tabHasDirtyDocuments(state, previousPreview);
       const nextTabId = replace ? previousPreview.id : action.tabId;
       if (!replace && state.tabs[nextTabId]) return state;
-      const sessions = sessionsWithDocument(state, action.document);
+      const { sessions, nextEditorKey } = sessionsWithDocument(state, action.document);
       const tab: Tab = {
         id: nextTabId,
         preview:
@@ -427,7 +445,7 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
       }
       tabs[nextTabId] = tab;
       return withEditorGroups(
-        { ...state, sessions, tabs },
+        { ...state, sessions, tabs, nextEditorKey },
         state.editorGroups.map((candidate) =>
           candidate.id === groupId
             ? {
@@ -534,6 +552,83 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
       return withEditorGroups(state, state.editorGroups, action.groupId);
     }
 
+    case "session/add-layout": {
+      const other = action.state;
+      const uid = (id: string) => action.prefix + id;
+      if (
+        !other.tabOrder.length ||
+        other.tabOrder.some((id) => state.tabs[uid(id)]) ||
+        other.editorGroups.some((g) =>
+          state.editorGroups.some((open) => open.id === uid(g.id)),
+        )
+      )
+        return state;
+      const sessions = { ...state.sessions };
+      const tabs = { ...state.tabs };
+      let nextEditorKey = state.nextEditorKey;
+      for (const [key, session] of Object.entries(other.sessions)) {
+        // A second view must share an existing draft, including its dirty/conflict state.
+        if (!sessions[key] || (!documentIsReferenced(state, key) && !sessions[key].dirty))
+          sessions[key] = { ...session, editorKey: nextEditorKey++ };
+      }
+      for (const tab of Object.values(other.tabs)) {
+        const id = uid(tab.id);
+        tabs[id] = { ...tab, id, preview: false };
+      }
+      const groups = other.editorGroups.map((group) => ({
+        ...group,
+        id: uid(group.id),
+        tabIds: group.tabIds.map(uid),
+        activeTabId: group.activeTabId && uid(group.activeTabId),
+      }));
+      return withEditorGroups(
+        { ...state, sessions, tabs, nextEditorKey },
+        [...state.editorGroups, ...groups],
+        uid(other.activeEditorGroupId),
+      );
+    }
+    case "session/recover": {
+      const recovered = action.state;
+      if (!recovered.tabOrder.length || recovered.tabOrder.some((id) => state.tabs[id]))
+        return state;
+      if (
+        Object.keys(recovered.sessions).some(
+          (path) => state.sessions[path]?.dirty || documentIsReferenced(state, path),
+        )
+      )
+        return state;
+      const tabs = { ...state.tabs };
+      const groups = state.editorGroups
+        .filter((g) => g.id !== INITIAL_EDITOR_GROUP_ID || g.keepEmpty || g.tabIds.length)
+        .map((g) => ({ ...g, tabIds: [...g.tabIds] }));
+      for (const source of recovered.editorGroups) {
+        if (!source.tabIds.length) continue;
+        let group = groups.find((g) => g.id === source.id);
+        if (!group) {
+          group = { id: source.id, tabIds: [], activeTabId: null };
+          insertInOrder(groups, group, (g) => g.id);
+        }
+        for (const id of source.tabIds) {
+          const tab = recovered.tabs[id]!;
+          tabs[id] = {
+            ...tab,
+            preview: tab.preview && !group.tabIds.some((t) => tabs[t]?.preview),
+          };
+          insertInOrder(group.tabIds, id, (t) => t);
+        }
+        group.activeTabId = source.activeTabId;
+      }
+      let nextEditorKey = state.nextEditorKey;
+      const sessions = { ...state.sessions };
+      for (const [id, session] of Object.entries(recovered.sessions)) {
+        sessions[id] = { ...session, editorKey: nextEditorKey++ };
+      }
+      return withEditorGroups(
+        { ...state, tabs, sessions, nextEditorKey },
+        groups,
+        recovered.activeTabId ? recovered.activeEditorGroupId : state.activeEditorGroupId,
+      );
+    }
     case "session/restore": {
       // Startup is best-effort. Never replace a page opened/edited while I/O ran.
       return state.tabOrder.length || state.navigation.visits.length ? state : action.state;
@@ -737,6 +832,9 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
     case "document/edit": {
       const session = state.sessions[action.documentId];
       if (!session || session.text === action.text) return state;
+      // A new template may have no save point, even when it starts empty.
+      const savedText = session.dirty ? session.savedText : session.text;
+      const dirty = action.text !== savedText;
       const previewsToKeep = Object.values(state.tabs).filter(
         (tab) => tab.preview && tabReferencesDocument(tab, action.documentId),
       );
@@ -747,7 +845,13 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
         tabs,
         sessions: {
           ...state.sessions,
-          [action.documentId]: { ...session, text: action.text, dirty: true },
+          [action.documentId]: {
+            ...session,
+            text: action.text,
+            dirty,
+            savedText: dirty ? savedText : undefined,
+            linkEdits: action.linkEdits,
+          },
         },
       };
     }
@@ -782,19 +886,27 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
         (session.dirty && !action.allowDirty)
       )
         return state;
+      // A disk replacement starts a new edit history. A planned link rewrite
+      // still maps positions in the current editor.
+      const resetHistory =
+        !action.linkEdits && (action.allowDirty || session.text !== action.document.text);
       const nextSession: DocumentSession = {
         ...session,
+        editorKey: resetHistory ? state.nextEditorKey : session.editorKey,
         text: action.document.text,
+        linkEdits: action.linkEdits,
         diskMtimeMs: action.document.diskMtimeMs,
         diskRevision: action.document.diskRevision,
         externalChange: undefined,
         dirty: false,
+        savedText: undefined,
         mode: action.document.mode,
         kind: action.document.kind ?? session.kind,
         language: action.document.language ?? session.language,
       };
       const next = {
         ...state,
+        nextEditorKey: resetHistory ? state.nextEditorKey + 1 : state.nextEditorKey,
         sessions: { ...state.sessions, [action.documentId]: nextSession },
       };
       return nextSession.mode === "sourceOnly" || nextSession.kind === "text"
@@ -815,11 +927,60 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
             diskRevision: action.diskRevision,
             externalChange: undefined,
             dirty: session.text !== action.savedText,
+            savedText: session.text === action.savedText ? undefined : action.savedText,
           },
         },
       };
     }
 
+    case "workspace/rename": {
+      const rename = (path: string) => pathAfterRename(path, action.from, action.to);
+      const move = (entry: HistoryEntry) => {
+        const path = rename(entry.path);
+        return path === entry.path
+          ? entry
+          : { ...entry, path, documentId: documentIdFromPath(path) };
+      };
+      const sessions = { ...state.sessions };
+      for (const session of Object.values(state.sessions)) {
+        const path = rename(session.path);
+        if (path === session.path) continue;
+        const id = documentIdFromPath(path);
+        if (state.sessions[id]) return state;
+        delete sessions[session.id];
+        sessions[id] = {
+          ...session,
+          id,
+          path,
+          diskRevision:
+            session.path === action.from
+              ? (action.diskRevision ?? session.diskRevision)
+              : session.diskRevision,
+        };
+      }
+      return {
+        ...state,
+        sessions,
+        tabs: Object.fromEntries(
+          Object.entries(state.tabs).map(([key, tab]) => [
+            key,
+            {
+              ...tab,
+              current: move(tab.current),
+              back: tab.back.map(move),
+              forward: tab.forward.map(move),
+            },
+          ]),
+        ),
+        navigation: {
+          ...state.navigation,
+          visits: state.navigation.visits.map((visit) => ({
+            ...visit,
+            entry: move(visit.entry),
+          })),
+        },
+      };
+    }
     case "document/relocate": {
       const session = state.sessions[action.documentId];
       if (!session) return state;
@@ -834,8 +995,14 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
 
       const sessions = { ...state.sessions };
       delete sessions[action.documentId];
+      // Save As, just like a rename, should keep the live history while the
+      // destination still uses the same editor.
+      const changeEditor =
+        session.kind !== (action.document.kind ?? session.kind) ||
+        session.mode !== action.document.mode;
       sessions[nextDocumentId] = {
         ...session,
+        editorKey: changeEditor ? state.nextEditorKey : session.editorKey,
         id: nextDocumentId,
         path: action.document.path,
         diskMtimeMs: action.document.diskMtimeMs,
@@ -845,10 +1012,12 @@ function reduceAppState(state: AppState, action: StateMutationAction): AppState 
         kind: action.document.kind ?? session.kind,
         language: action.document.language ?? session.language,
         dirty: session.text !== action.savedText,
+        savedText: session.text === action.savedText ? undefined : action.savedText,
       };
 
       return {
         ...state,
+        nextEditorKey: changeEditor ? state.nextEditorKey + 1 : state.nextEditorKey,
         sessions,
         tabs: Object.fromEntries(
           Object.entries(state.tabs).map(([tabId, tab]) => [
@@ -898,13 +1067,30 @@ function navigateWindow(
 
 function reduceWithNavigation(state: AppState, action: AppStateAction): AppState {
   if (action.type === "navigation/go-back" || action.type === "navigation/go-forward") {
-    return navigateWindow(
+    return reconcileScope(
       state,
-      action.type === "navigation/go-back" ? "back" : "forward",
-      action.currentView,
+      navigateWindow(
+        state,
+        action.type === "navigation/go-back" ? "back" : "forward",
+        action.currentView,
+      ),
+      true,
     );
   }
-  const next = reduceAppState(state, action);
+  const reduced = reduceAppState(state, action);
+  const next =
+    !state.workspaceFocus ||
+    action.type === "workspace/scope" ||
+    action.type === "tab/update-view" ||
+    action.type === "document/edit" ||
+    action.type === "tab/keep-open" ||
+    (reduced.editorGroups === state.editorGroups && reduced.tabs === state.tabs)
+      ? reduced
+      : reconcileScope(
+          state,
+          reduced,
+          action.type !== "tab/close" && action.type !== "document/discard",
+        );
   if (next === state) return state;
 
   switch (action.type) {
@@ -923,6 +1109,7 @@ function reduceWithNavigation(state: AppState, action: AppStateAction): AppState
       return next.activeTabId === action.tabId
         ? recordNavigationVisit(state, next, action.currentView)
         : next;
+    case "workspace/scope":
     case "tab/navigate-view":
     case "tab/activate":
     case "editor-group/activate":
@@ -954,10 +1141,13 @@ function reduceWithNavigation(state: AppState, action: AppStateAction): AppState
       };
     case "tab/keep-open":
     case "document/edit":
+    case "workspace/rename":
     case "document/mark-saved":
     case "document/external-change":
     case "document/reload":
     case "session/restore":
+    case "session/recover":
+    case "session/add-layout":
       return next;
   }
 }

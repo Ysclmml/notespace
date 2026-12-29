@@ -20,6 +20,24 @@ describe("shared text changes", () => {
     expect(sharedTextChange("a😀b", "a𠀀b")).toEqual({ from: 1, to: 3, insert: "𠀀" });
   });
 
+  it("keeps the precise replacement across native span and surrogate boundaries", () => {
+    for (const size of [4095, 4096, 4097, 8191, 120000]) {
+      const side = "侧".repeat(size);
+      for (const [a, b] of [
+        ["", "文"],
+        ["删", ""],
+        ["😀", "😃"],
+        ["正文", "**正文**"],
+      ] as const) {
+        expect(sharedTextChange(side + a + side, side + b + side)).toEqual({
+          from: size,
+          to: size + a.length,
+          insert: b,
+        });
+      }
+    }
+  });
+
   it("merges a deferred IME draft with a disjoint shared edit", () => {
     expect(mergeCompositionChange("one\ntwo", "one\n中文two", "new one\ntwo")).toBe(
       "new one\n中文two",

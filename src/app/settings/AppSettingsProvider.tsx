@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useState, type PropsWithChildren } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useMemo,
+  useState,
+  type PropsWithChildren,
+} from "react";
 
+import { captureReadingPositions, observeTheme, typographyProperties } from "./appearance";
 import { AppSettingsContext } from "./context";
 import {
   DEFAULT_APP_SETTINGS,
@@ -39,34 +48,51 @@ export function AppSettingsProvider({
     saveAppSettings(settings, resolvedStorage);
   }, [resolvedStorage, settings]);
 
-  useEffect(() => {
-    if (typeof document === "undefined") return undefined;
-
+  const {
+    theme,
+    locale,
+    contentWidth,
+    editorFontSize,
+    proseFont,
+    lineSpacing,
+    paragraphSpacing,
+  } = settings;
+  const hasLayout = useRef(false);
+  useLayoutEffect(() => {
     const root = document.documentElement;
-    const previousLocale = root.dataset.locale;
-    const previousFontSize = root.style.getPropertyValue("--app-editor-font-size");
-    const previousContentWidth = root.style.getPropertyValue("--prose-max");
-
-    root.dataset.locale = settings.locale;
-    root.style.setProperty("--app-editor-font-size", `${settings.editorFontSize}px`);
-    root.style.setProperty("--prose-max", `${settings.contentWidth}px`);
-
+    const old = { theme: root.dataset.theme, locale: root.dataset.locale };
+    const properties = Object.keys(typographyProperties(DEFAULT_APP_SETTINGS)).map(
+      (key) => [key, root.style.getPropertyValue(key)] as const,
+    );
     return () => {
-      if (previousLocale === undefined) delete root.dataset.locale;
-      else root.dataset.locale = previousLocale;
-
-      if (previousFontSize) {
-        root.style.setProperty("--app-editor-font-size", previousFontSize);
-      } else {
-        root.style.removeProperty("--app-editor-font-size");
+      for (const [key, value] of Object.entries(old)) {
+        if (value === undefined) delete root.dataset[key];
+        else root.dataset[key] = value;
       }
-      if (previousContentWidth) {
-        root.style.setProperty("--prose-max", previousContentWidth);
-      } else {
-        root.style.removeProperty("--prose-max");
-      }
+      for (const [key, value] of properties) root.style.setProperty(key, value);
+      hasLayout.current = false;
     };
-  }, [settings.contentWidth, settings.editorFontSize, settings.locale]);
+  }, []);
+  useLayoutEffect(() => observeTheme(theme), [theme]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.locale = locale;
+  }, [locale]);
+
+  useLayoutEffect(() => {
+    const restore = hasLayout.current ? captureReadingPositions() : null;
+    const props = typographyProperties({
+      contentWidth,
+      editorFontSize,
+      proseFont,
+      lineSpacing,
+      paragraphSpacing,
+    });
+    for (const [key, value] of Object.entries(props)) {
+      document.documentElement.style.setProperty(key, value);
+    }
+    hasLayout.current = true;
+    restore?.();
+  }, [contentWidth, editorFontSize, proseFont, lineSpacing, paragraphSpacing]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((current) => normalizeAppSettings({ ...current, ...patch }));

@@ -1,8 +1,6 @@
 .favorites-panel {
   min-width: 0;
-  padding: 2px 8px 9px;
-  margin-bottom: 3px;
-  border-bottom: 1px solid var(--line-200);
+  padding: 2px var(--sidebar-inset) 10px;
 }
 
 .favorites-panel ul {
@@ -15,8 +13,8 @@
   align-items: center;
   min-width: 0;
   height: 32px;
-  padding-inline: 14px 3px;
-  border-radius: 5px;
+  padding-inline: 3px;
+  border-radius: var(--radius-md);
 }
 
 .favorites-panel button {
@@ -24,7 +22,7 @@
   border-radius: 5px;
   background: transparent;
   color: var(--ink-500);
-  font-size: 12.5px;
+  font-size: 13.5px;
   cursor: pointer;
 }
 
@@ -39,9 +37,15 @@
   height: 34px;
   align-items: center;
   gap: 7px;
-  padding: 0 9px;
-  font-weight: 600;
+  padding: 0 4px;
+  color: var(--ink-500);
+  font-weight: 500;
+  font-size: 12.5px;
   text-align: left;
+}
+
+.favorites-panel__heading > svg:first-child {
+  display: none;
 }
 
 .favorites-panel__heading:hover,
@@ -49,13 +53,9 @@
   background: var(--surface-hover);
 }
 
-.favorites-panel__heading > svg:first-child {
-  color: var(--accent-600);
-}
-
 .favorites-panel__count {
   color: var(--ink-400);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
@@ -69,20 +69,23 @@
   transform: rotate(-90deg);
 }
 
-.favorites-panel__file {
+.favorites-panel .favorites-panel__file {
   display: flex;
   height: 32px;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex: 1;
   min-width: 0;
   padding: 0 5px;
+  color: var(--ink-900);
+  font-size: 13.5px;
   text-align: left;
 }
 
 .favorites-panel__file > svg {
-  flex: 0 0 15px;
-  color: var(--ink-400);
+  flex: 0 0 18px;
+  color: var(--star);
+  fill: var(--paper-0);
 }
 
 .favorites-panel__name,
@@ -100,20 +103,21 @@
   flex: 0 3 auto;
   margin-left: auto;
   max-width: 42%;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--ink-400);
 }
 
-.favorites-panel__row--active {
-  color: var(--surface-selected-ink);
-  background: var(--surface-selected);
-  box-shadow: inset 3px 0 var(--accent-600);
+.favorites-panel__row--active .favorites-panel__file > svg {
+  color: var(--star);
 }
 
 .favorites-panel__row--active:hover {
   background: var(--surface-selected-hover);
 }
 
+.favorites-panel__row--active {
+  background: var(--workspace-row);
+}
 .favorites-panel__row--active .favorites-panel__file {
   color: var(--surface-selected-ink);
   font-weight: 600;
@@ -148,20 +152,19 @@
 }
 
 .favorites-panel__row:hover .favorites-panel__remove,
-.favorites-panel__row:focus-within .favorites-panel__remove,
+.favorites-panel__row:has(> button:focus) .favorites-panel__remove,
 .favorites-panel__row--unavailable .favorites-panel__remove {
   opacity: 1;
 }
 
 .favorites-panel__empty {
-  padding: 2px 9px 6px 30px;
-  color: var(--ink-400);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.favorites-panel__empty p {
-  margin: 3px 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--ink-500);
+  font-size: 12px;
 }
 
 .favorites-panel__context-menu {
@@ -170,22 +173,17 @@
   width: max-content;
   min-width: 158px;
   max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 5px;
-  color: #292b30;
-  background: rgba(248, 248, 248, 0.96);
-  border: 1px solid rgba(76, 80, 87, 0.25);
-  border-radius: 9px;
+  color: var(--ink-900);
+  background: var(--menu-surface);
+  border: 1px solid var(--line-200);
+  border-radius: var(--menu-radius);
   outline: none;
-  box-shadow:
-    0 10px 32px rgba(20, 24, 30, 0.18),
-    0 1px 4px rgba(20, 24, 30, 0.12);
-  backdrop-filter: blur(22px) saturate(1.15);
-  -webkit-backdrop-filter: blur(22px) saturate(1.15);
-  font:
-    400 13px/1.35 -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
+  box-shadow: var(--menu-shadow);
+  font: 400 13px/1.35 var(--font-ui);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -193,7 +191,7 @@
 .favorites-panel__context-menu button {
   display: block;
   width: 100%;
-  min-height: 26px;
+  min-height: var(--menu-row);
   padding: 4px 16px;
   color: inherit;
   text-align: left;
@@ -201,15 +199,15 @@
   cursor: pointer;
   background: transparent;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   outline: none;
   font: inherit;
 }
 
 .favorites-panel__context-menu button:hover,
 .favorites-panel__context-menu button:focus-visible {
-  color: #fff;
-  background: #4c82e8;
+  color: var(--surface-selected-ink);
+  background: var(--surface-selected);
 }
 
 @media (hover: none) {

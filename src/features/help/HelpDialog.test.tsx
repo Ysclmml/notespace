@@ -141,10 +141,12 @@ describe("HelpDialog", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: "快捷键速查" }));
       expect(shortcutValue("一级标题")).toHaveTextContent(heading!);
-      expect(shortcutValue("粗体")).toHaveTextContent(bold!);
+      expect(shortcutValue("加粗")).toHaveTextContent(bold!);
       expect(shortcutValue("斜体")).toHaveTextContent("未设置");
       expect(shortcutValue("快速打开文件")).toHaveTextContent(quickOpen!);
-      expect(screen.getAllByRole("term")).toHaveLength(19);
+      expect(shortcutValue("上一列、下一列")).toHaveTextContent("←→");
+      expect(shortcutValue("首列、末列")).toHaveTextContent("HomeEnd");
+      expect(screen.getAllByRole("term")).toHaveLength(22);
       expect(screen.getByText(/不是 Word 字号/)).toBeInTheDocument();
     },
   );
@@ -158,9 +160,9 @@ describe("HelpDialog", () => {
       </AppSettingsProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "快捷键速查" }));
-    expect(shortcutValue("粗体")).toHaveTextContent("Ctrl+B");
+    expect(shortcutValue("加粗")).toHaveTextContent("Ctrl+B");
     fireEvent.click(screen.getByRole("button", { name: "Change bindings" }));
-    expect(shortcutValue("粗体")).toHaveTextContent("Ctrl+Shift+J");
+    expect(shortcutValue("加粗")).toHaveTextContent("Ctrl+Shift+J");
     expect(shortcutValue("斜体")).toHaveTextContent("未设置");
     fireEvent.click(screen.getByRole("button", { name: "Use English" }));
     expect(screen.getByRole("dialog", { name: "User guide" })).toBeInTheDocument();
@@ -170,10 +172,39 @@ describe("HelpDialog", () => {
     );
     expect(shortcutValue("Bold")).toHaveTextContent("Ctrl+Shift+J");
     expect(shortcutValue("Italic")).toHaveTextContent("Not set");
+    expect(shortcutValue("First / last column")).toHaveTextContent("HomeEnd");
     fireEvent.click(screen.getByRole("button", { name: "Finding and searching" }));
     expect(
       screen.getByRole("heading", { level: 4, name: "Incomplete results" }),
     ).toBeInTheDocument();
+  });
+
+  it("finds new reading tools without stealing composition or closing on clear", () => {
+    const onClose = vi.fn();
+    render(
+      <AppSettingsProvider storage={null}>
+        <HelpDialog onClose={onClose} />
+      </AppSettingsProvider>,
+    );
+    const input = screen.getByRole("searchbox");
+    for (const query of [
+      "常用分屏",
+      "定位列",
+      "分类着色",
+      "标记行",
+      "多选摘录",
+      "仅选区",
+      "合并其他已打开的笔记",
+      "大纲重排",
+    ]) {
+      fireEvent.change(input, { target: { value: query } });
+      expect(screen.getAllByRole("heading", { level: 4 }).length).toBeGreaterThan(0);
+    }
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    expect(input).toHaveValue("大纲重排");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input).toHaveValue("");
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("closes on Escape without bubbling to the editor and restores the opener's focus", () => {

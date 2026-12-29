@@ -69,14 +69,14 @@ export const templateLabels = {
     openDirectory: "打开模板文件夹",
     directory: "模板文件夹",
     customHint:
-      "把 .md 或 .markdown 文件放进此文件夹，刷新后即可使用。模板只复制 Markdown 正文；图片不会搬移，相对图片链接请在新文档另存后检查。",
+      "放入 .md 或 .markdown 文件后刷新。图片保留在原处，另存新文档后请检查相对链接。",
     unavailable: "自定义模板需要桌面应用；浏览器演示可使用内置模板。",
     empty: "还没有自定义模板。可以保存当前正文，或打开文件夹放入 Markdown 文件。",
     loading: "正在读取模板…",
     opening: "正在打开模板文件夹…",
     saving: "正在保存模板…",
     saveTitle: "将当前文档存为模板",
-    saveHint: "保存当前正文的独立副本，不保存或修改原文档，也不覆盖同名模板。",
+    saveHint: "仅复制正文，原文档和同名模板保持不变。",
     save: "保存模板",
     name: "模板名称",
     namePlaceholder: "例如：项目复盘",
@@ -97,7 +97,7 @@ export const templateLabels = {
     openDirectory: "Open templates folder",
     directory: "Templates folder",
     customHint:
-      "Place .md or .markdown files in this folder, then refresh. Templates copy Markdown only; images are not moved. Check relative image links after saving the new document.",
+      "Add .md or .markdown files and refresh. Images stay in place. Check relative links after saving the new file.",
     unavailable:
       "Custom templates require the desktop app. Built-in templates work in this browser demo.",
     empty:

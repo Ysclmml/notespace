@@ -1,4 +1,4 @@
-import type { Node as ProseMirrorNode } from "@milkdown/kit/prose/model";
+import type { Node as ProseMirrorNode, ResolvedPos } from "@milkdown/kit/prose/model";
 import { markdownLanguage } from "@codemirror/lang-markdown";
 
 export interface EditorSemanticPosition {
@@ -13,6 +13,39 @@ export interface EditorSemanticPosition {
   /** Parsed single-line alternative when the source needle includes markup. */
   readonly plainText?: string;
   readonly plainTextOffset?: number;
+}
+
+export interface EditorViewSnapshot {
+  readonly scrollTop: number;
+  readonly selectionFrom: number;
+  readonly selectionTo: number;
+  readonly backward?: boolean;
+  readonly semanticPosition?: EditorSemanticPosition;
+  readonly semanticEnd?: EditorSemanticPosition;
+  readonly selectionText?: string;
+  readonly viewport?: boolean;
+  /** Only the active visual surface can resolve the live reading point. */
+  readonly readViewport?: () => EditorSemanticPosition;
+}
+
+// Keep exact offsets within one surface. When crossing surfaces, never turn
+// two approximate matches into a destructive range without checking the text.
+export function resolveViewRange(
+  snapshot: EditorViewSnapshot | undefined,
+  resolve: (position: EditorSemanticPosition) => number,
+  text: (from: number, to: number) => string,
+) {
+  const from = snapshot?.semanticPosition
+    ? resolve(snapshot.semanticPosition)
+    : (snapshot?.selectionFrom ?? 0);
+  let to = snapshot?.selectionTo ?? from;
+  if (snapshot?.semanticPosition) {
+    to =
+      snapshot.semanticEnd && snapshot.selectionText ? resolve(snapshot.semanticEnd) : from;
+    if (to <= from || to - from > 4096 || text(from, to) !== snapshot.selectionText)
+      to = from;
+  }
+  return snapshot?.backward ? { anchor: to, head: from } : { anchor: from, head: to };
 }
 
 interface TextProjection {
@@ -159,16 +192,30 @@ function nearestOccurrence(value: string, needle: string, expected: number): num
       nearest = match;
       distance = nextDistance;
     }
+    if (match >= expected) break;
     match = value.indexOf(needle, match + 1);
   }
   return nearest;
 }
 
 function headingBeforeMarkdownOffset(markdown: string, offset: number): string | undefined {
-  const prefix = markdown.slice(0, Math.max(0, Math.min(offset, markdown.length)));
-  const headings = Array.from(prefix.matchAll(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/gmu));
-  const latest = headings.at(-1)?.[1];
-  return latest ? normalizeHeading(latest) : undefined;
+  // Walk back to the nearest title without allocating the whole prefix and
+  // an array of all preceding matches on every CodeMirror viewport change.
+  let end = offset;
+  while (end > 0) {
+    const hash = markdown.lastIndexOf("#", end - 1);
+    if (hash < 0) break;
+    const start = markdown.lastIndexOf("\n", hash) + 1;
+    const newline = markdown.indexOf("\n", hash);
+    const line = markdown.slice(
+      start,
+      Math.min(offset, newline < 0 ? markdown.length : newline),
+    );
+    const match = line.match(/^ {0,3}#{1,6}[ \t]+(.+?)\s*#*\s*$/u);
+    if (match) return normalizeHeading(match[1]!);
+    end = start;
+  }
+  return undefined;
 }
 
 export function semanticPositionFromMarkdown(
@@ -180,11 +227,32 @@ export function semanticPositionFromMarkdown(
   const nextBreak = markdown.indexOf("\n", offset);
   const lineEnd = nextBreak < 0 ? markdown.length : nextBreak;
   const line = markdown.slice(lineStart, lineEnd);
+  // Keep an entire physical line as the preferred needle (including code).
+  // A GFM table cell is a separate textblock in the visual model.
   const localOffset = offset - lineStart;
   const nearby = nearbyRawText(line, localOffset);
+  let start = 0,
+    end = line.length;
+  if (line.length <= MAX_PROJECTED_LINE_LENGTH && line.trimStart().startsWith("|")) {
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === "\\") {
+        i++;
+        continue;
+      }
+      if (line[i] !== "|") continue;
+      if (i < localOffset) start = i + 1;
+      else {
+        end = i;
+        break;
+      }
+    }
+  }
   const plain =
     line.length <= MAX_PROJECTED_LINE_LENGTH
-      ? nearbyProjectedText(projectMarkdownLine(line), localOffset)
+      ? nearbyProjectedText(
+          projectMarkdownLine(line.slice(start, end)),
+          localOffset - start,
+        )
       : {};
 
   return {
@@ -195,6 +263,18 @@ export function semanticPositionFromMarkdown(
       ? { plainText: plain.text, plainTextOffset: plain.textOffset }
       : {}),
   };
+}
+
+// Projection removes markup and folds whitespace. Every remaining non-space
+// code unit must still occur in order, even across a link or emphasis marker.
+function containsInOrder(line: string, characters: string) {
+  let start = 0;
+  for (let i = 0; i < characters.length; i++) {
+    const found = line.indexOf(characters[i]!, start);
+    if (found < 0) return false;
+    start = found + 1;
+  }
+  return true;
 }
 
 export function markdownPositionFromSemantic(
@@ -220,12 +300,29 @@ export function markdownPositionFromSemantic(
     [semantic.plainText, semantic.plainTextOffset],
   ] as const) {
     if (!text) continue;
+    const characters = text.replace(/\s/gu, "");
     let nearest: number | undefined;
     let lineStart = 0;
     while (lineStart <= markdown.length) {
+      // Later lines cannot win a tie with the earlier match.
+      if (nearest !== undefined && lineStart - expected >= Math.abs(nearest - expected))
+        break;
       const nextBreak = markdown.indexOf("\n", lineStart);
       const lineEnd = nextBreak < 0 ? markdown.length : nextBreak;
-      const projection = projectMarkdownLine(markdown.slice(lineStart, lineEnd));
+      const line = markdown.slice(lineStart, lineEnd);
+      // Projecting never introduces a non-space character. Reject unrelated
+      // lines before invoking the Markdown parser for a formatted needle.
+      if (
+        line.length < text.length ||
+        !line.includes(text[0]!) ||
+        !line.includes(text.at(-1)!) ||
+        !containsInOrder(line, characters)
+      ) {
+        if (nextBreak < 0) break;
+        lineStart = nextBreak + 1;
+        continue;
+      }
+      const projection = projectMarkdownLine(line);
       const expectedOffset = projectionOffset(projection, expected - lineStart);
       const match = nearestOccurrence(
         projection.text,
@@ -261,22 +358,85 @@ export function markdownPositionFromSemantic(
   return expected;
 }
 
+// Immutable ProseMirror documents can share the same table for every
+// viewport capture. Weak keys let it go with the view and its history.
+const visualHeadings = new WeakMap<
+  ProseMirrorNode,
+  { pos: number; title: string }[] | null
+>();
+// A position on the opening token already belongs to that heading, but
+// not yet to headings nested inside the block starting at the same offset.
+function nearbyHeading(pos: ResolvedPos) {
+  function lastHeading(node: ProseMirrorNode): ProseMirrorNode | undefined {
+    if (node.type.name === "heading") return node;
+    if (node.isTextblock) return;
+    for (let i = node.childCount - 1; i >= 0; i--) {
+      const found = lastHeading(node.child(i));
+      if (found) return found;
+    }
+  }
+  for (let depth = pos.depth; depth >= 0; depth--) {
+    const parent = pos.node(depth);
+    if (parent.type.name === "heading") return parent;
+    const index = pos.index(depth);
+    const next = parent.maybeChild(index);
+    if (depth === pos.depth && next?.type.name === "heading") return next;
+    for (let i = index - 1; i >= 0; i--) {
+      const found = lastHeading(parent.child(i));
+      if (found) return found;
+    }
+  }
+}
+
+function precedingHeading(pos: ResolvedPos, viewport: boolean) {
+  const { doc, pos: offset } = pos;
+  let headings = visualHeadings.get(doc);
+  if (!headings) {
+    // WebKit often reports a selection-only transaction right after each
+    // marked-text edit. Only repeated viewport captures justify indexing
+    // the entire immutable document. Caret reports can reuse an existing index.
+    if (!viewport || headings === undefined) {
+      if (viewport) visualHeadings.set(doc, null);
+      const last = nearbyHeading(pos);
+      return last && normalizeHeading(last.textContent);
+    }
+    const entries: { pos: number; title: string }[] = [];
+    doc.descendants((node, pos) => {
+      if (node.type.name === "heading")
+        entries.push({ pos, title: normalizeHeading(node.textContent) });
+      return !node.isTextblock;
+    });
+    visualHeadings.set(doc, entries);
+    headings = entries;
+  }
+  let low = 0,
+    high = headings.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (headings[mid]!.pos <= offset) low = mid + 1;
+    else high = mid;
+  }
+  return headings[low - 1]?.title;
+}
+
 export function semanticPositionFromVisualDocument(
   document: ProseMirrorNode,
   position: number,
+  source: "caret" | "viewport" = "caret",
 ): EditorSemanticPosition {
   const max = document.content.size;
   const offset = Math.max(0, Math.min(position, max));
   const resolved = document.resolve(offset);
-  const parentText = resolved.parent.textContent;
-  const nearby = nearbyRawText(parentText, resolved.parentOffset);
-  let headingText: string | undefined;
-
-  document.descendants((node, nodePosition) => {
-    if (nodePosition > offset) return false;
-    if (node.type.name === "heading") headingText = normalizeHeading(node.textContent);
-    return true;
-  });
+  const parent = resolved.parent;
+  const start = Math.max(0, resolved.parentOffset - 128);
+  const parentText = parent.textBetween(
+    start,
+    Math.min(parent.content.size, resolved.parentOffset + 128),
+    "",
+    "\uFFFC",
+  );
+  const nearby = nearbyRawText(parentText, resolved.parentOffset - start);
+  const headingText = precedingHeading(resolved, source === "viewport");
 
   return {
     progress: max === 0 ? 0 : offset / max,
@@ -293,15 +453,43 @@ export function visualPositionFromSemantic(
   const expected = Math.round(clampProgress(semantic.progress) * max);
   const textCandidates: number[][] = [[], []];
   const headingCandidates: number[] = [];
+  const needles = [
+    [semantic.text, semantic.textOffset],
+    [semantic.plainText, semantic.plainTextOffset],
+  ] as const;
 
   document.descendants((node, nodePosition) => {
     if (!node.isTextblock) return true;
-    const projection = projectText(node.textContent);
+    const content =
+      node.childCount === 1 && node.firstChild?.isText
+        ? node.firstChild.text!
+        : node.textBetween(0, node.content.size, "", "\uFFFC");
+    if (
+      semantic.headingText &&
+      node.type.name === "heading" &&
+      normalizeHeading(node.textContent) === semantic.headingText
+    )
+      headingCandidates.push(nodePosition + 1);
+    if (
+      !needles.some(
+        ([text]) =>
+          text &&
+          content.length >= text.length &&
+          content.includes(text[0]!) &&
+          content.includes(text.at(-1)!),
+      )
+    )
+      return false;
+    // Most paragraphs in repeated sections differ only by a few digits.
+    // If whitespace is canonical, reject a miss before allocating the
+    // character and offset arrays for the whole block.
+    if (
+      !needles.some(([text]) => text && content.includes(text)) &&
+      !/[^\S ]| {2}/u.test(content)
+    )
+      return false;
+    const projection = projectText(content);
     const expectedOffset = projectionOffset(projection, expected - nodePosition - 1);
-    const needles = [
-      [semantic.text, semantic.textOffset],
-      [semantic.plainText, semantic.plainTextOffset],
-    ] as const;
     needles.forEach(([text, textOffset], index) => {
       if (!text) return;
       const match = nearestOccurrence(
@@ -315,14 +503,7 @@ export function visualPositionFromSemantic(
         );
       }
     });
-    if (
-      semantic.headingText &&
-      node.type.name === "heading" &&
-      normalizeHeading(node.textContent) === semantic.headingText
-    ) {
-      headingCandidates.push(nodePosition + 1);
-    }
-    return true;
+    return false;
   });
 
   const candidates =

@@ -3,6 +3,13 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { markdownImagePath } from "../editor/imageSource";
+import { frontMatter } from "../editor/frontMatter";
+import {
+  calloutType,
+  isProgressColumn,
+  progressValue,
+  columnTone,
+} from "../editor/tableStatus";
 import { normalizeMathDelimiters } from "../markdown-math/normalizeMathDelimiters";
 import { markdownHeadingSlug } from "../workspace/outlineModel";
 import remarkMath from "remark-math";
@@ -14,6 +21,9 @@ export interface HtmlExportOptions {
   imageSource?: (source: string | null, original: string) => string;
   mermaidMarkup?: (source: string) => string;
   portable?: boolean;
+  pdf?: boolean;
+  /** Namespace links only when exporting an explicit collection. */
+  collection?: { index: number; destinations: ReadonlyMap<string, number> };
 }
 
 // Only the fields consumed by the renderer are needed. The actual syntax tree is
@@ -41,24 +51,50 @@ const SCHEME = /^[a-z][a-z\d+.-]*:/iu;
 const WINDOWS_PATH = /^[a-z]:[\\/]/iu;
 const ABSOLUTE_DOCUMENT_PATH = /^(?:\/|[a-z]:[\\/]|file:)/iu;
 const EXPORT_STYLES = `
-:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #242830; background: #fff; }
+:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #262932; background: #fff; }
 body { margin: 0; padding: 40px 24px 64px; }
-main { max-width: 920px; margin: 0 auto; overflow-wrap: anywhere; line-height: 1.75; }
-h1, h2, h3, h4, h5, h6 { line-height: 1.35; margin: 1.6em 0 .65em; scroll-margin-top: 24px; }
-h1 { font-size: 2.2em; border-bottom: 1px solid #dce1e9; padding-bottom: .35em; }
-h2 { font-size: 1.65em; } h3 { font-size: 1.3em; }
-p { margin: .85em 0; } a { color: #355bd5; text-underline-offset: .18em; }
-blockquote { margin: 1.2em 0; border-left: 3px solid #ccd6ee; padding: .2em 1.2em; background: #f6f7fa; color: #586171; }
+main { max-width: 1040px; margin: 0 auto; overflow-wrap: anywhere; line-height: 1.75; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.4; font-weight: 600; margin: 1.32em 0 .5em; color: #1f2330; scroll-margin-top: 24px; }
+h1 { font-size: 1.88em; letter-spacing: -.013em; }
+main > :first-child, article > :first-child { margin-top: 0; }
+h2 { font-size: 1.35em; } h3 { font-size: 1.15em; }
+p { margin: .85em 0; } a { color: #345594; text-underline-offset: .18em; text-decoration-color: #b5c3dc; } a:hover { text-decoration-color: currentColor; }
+.prose-links { font-size: .9em; line-height: 1.55; word-spacing: .12em; color: #596172; }
+.prose-links a:not(:hover, :focus-visible) { font-weight: 500; text-decoration-color: transparent; }
+blockquote { margin: 1em 0; border-radius: 8px; padding: .25em 1em; background: #f8f9fb; color: #404359; }
+blockquote > p { margin: .2em 0; }
+blockquote[data-callout] { --tone:#345594; background:color-mix(in srgb,var(--tone) 6%,white); padding-block:.5em; }
+blockquote[data-callout="tip"] { --tone:#206944; }
+blockquote[data-callout="important"] { --tone:#794899; }
+blockquote[data-callout="warning"] { --tone:#8c500e; }
+blockquote[data-callout="caution"] { --tone:#a33228; }
+blockquote[data-callout]>p:first-child {white-space:pre-line}
+blockquote[data-callout]>p:first-child::first-line { color:var(--tone); font-weight:600; font-size:.84em; letter-spacing:.02em; }
+td[data-progress]::before { content:""; float:right; height:6px; width:clamp(0px,100% - 5em,11em); margin-top:calc(.825em - 3px); border-radius:3px; background:linear-gradient(to right,var(--measure,#497ed1) var(--table-progress),#dde1e9 var(--table-progress)); }
+td.align-right[data-progress]::before { float:left; }
+td[data-progress="100%"] { --measure:#249577; }
+@media screen { .table-scroll:has(tbody tr:nth-child(12)){max-height:72vh} th{position:sticky;top:0;z-index:1} }
 pre { overflow-x: auto; padding: 18px; border: 1px solid #dce1e9; border-radius: 8px; background: #f6f7fa; line-height: 1.55; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
 :not(pre) > code { padding: .12em .3em; border-radius: 4px; background: #edf0f5; }
 pre code { white-space: pre; overflow-wrap: normal; }
-img { max-width: 100%; height: auto; } hr { border: 0; border-top: 1px solid #dce1e9; margin: 2em 0; }
-.table-scroll { overflow-x: auto; margin: 1.2em 0; } table { border-collapse: collapse; min-width: 50%; }
-th, td { border: 1px solid #dce1e9; padding: .65em .9em; min-width: 100px; } th { background: #f3f5f8; }
+img { max-width: 100%; height: auto; border-radius: 6px; } hr { border: 0; border-top: 1px solid #dce1e9; margin: 2em 0; }
+.table-scroll { overflow-x: auto; margin: 1.2em 0; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: .92em; line-height: 1.65; font-variant-numeric: tabular-nums; }
+th, td { padding: 10px 12px; min-width: 100px; vertical-align: middle; }
+tbody tr:nth-child(even) { background: #f9fafc; }
+th { background: #eff2f5; text-align: left; font-weight: 600; color: #30343b; }
+th:first-child { border-top-left-radius: 6px; } th:last-child { border-top-right-radius: 6px; }
+[data-status] { padding: .16em .4em; border-radius: 4px; box-decoration-break: clone; }
+[data-status="done"] { color: #206944; background: #e9f6ef; }
+[data-status="active"] { color: #345594; background: #eaf0fb; }
+[data-status="pending"] { color: #8c500e; background: #fcf1e3; }
+[data-status="blocked"] { color: #a33228; background: #fff0ef; }
+[data-status="muted"] { color: #505c70; background: #edf0f5; }
 .align-left { text-align: left; } .align-center { text-align: center; } .align-right { text-align: right; }
 ul, ol { padding-left: 1.7em; } li { padding-left: .15em; } li > p { margin: .4em 0; }
-.task { list-style: none; } .task input { margin-right: .5em; }
+.task { list-style: none; } .task input { appearance: none; margin: 0 .7em 0 -1.65em; width: 1em; height: 1em; vertical-align: -.08em; border: 1.5px solid currentColor; border-radius: 2px; color: #5c6678; opacity: 1; }
+.task input:checked::after { content: ""; display: block; width: .22em; height: .5em; margin: .02em auto; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .unresolved-image { display: inline-block; padding: .5em .8em; border: 1px dashed #adb7c9; border-radius: 6px; color: #586171; }
 .mermaid-label { font-size: .8em; color: #586171; margin-bottom: -.7em; }
 .mermaid-diagram { margin: 1.4em 0; text-align: center; }
@@ -72,7 +108,13 @@ ul, ol { padding-left: 1.7em; } li { padding-left: .15em; } li > p { margin: .4e
 .math-error.math-inline { padding: .08em .28em; }
 .math-error.math-display { padding: .7em 1em; text-align: left; white-space: pre-wrap; }
 .raw-html { white-space: pre-wrap; } .footnotes { font-size: .9em; border-top: 1px solid #dce1e9; margin-top: 2em; }
-@media (max-width: 600px) { body { padding: 20px 16px 40px; } h1 { font-size: 1.8em; } }
+@media screen and (max-width: 600px) {
+  body { padding: 20px 16px 40px; } h1 { font-size: 1.8em; }
+  th, td { min-width: 4em; padding: 8px 6px; }
+  [data-status] { padding-inline: .2em; }
+}
+article + article { margin-top: 3em; break-before: page; }
+.collection-title { font-size: .9em; color: #586171; margin-top: 2em; }
 @page { size: A4; margin: 18mm; }
 @media print { :is(h1,h2,h3,h4,h5,h6):has(+ pre.long-code) { break-before: page; } pre.long-code { break-inside: auto; } }
 @media print { body { padding: 0; font-size: 11pt; } main { max-width: none; } h1,h2,h3,h4,h5,h6 { break-after: avoid; } p, pre { orphans: 3; widows: 3; } pre, pre code { white-space: pre-wrap; overflow-wrap: anywhere; } pre { overflow: visible; padding: 0; border: 0; border-radius: 0; background: transparent; } img, tr, pre, .mermaid-diagram { break-inside: avoid; } img { max-height: 240mm; object-fit: contain; } .mermaid-diagram > svg { max-height: 240mm; } .table-scroll { overflow: visible; } table { width: 100%; table-layout: fixed; } th,td { min-width: 0; padding: .4em .5em; } thead { display: table-header-group; } }
@@ -147,6 +189,48 @@ function nodeText(node: MarkdownNode): string {
 
 /** Export a snapshot of the supplied Markdown, independent of editor mode/DOM. */
 export function buildHtmlExport(content: string, options: HtmlExportOptions): string {
+  return htmlDocument(options, articleBody(content, options));
+}
+
+export interface ExportChapter {
+  content: string;
+  documentPath?: string;
+  title: string;
+}
+
+export function buildCollection(
+  chapters: readonly ExportChapter[],
+  options: HtmlExportOptions,
+) {
+  let bytes = 0;
+  const destinations = new Map<string, number>();
+  chapters.forEach(({ documentPath, content }, index) => {
+    if (
+      content.length > MAX_HTML_EXPORT_SOURCE_BYTES ||
+      (bytes += new TextEncoder().encode(content).length) > MAX_HTML_EXPORT_SOURCE_BYTES
+    ) {
+      throw Object.assign(new Error("Collection exceeds 8 MiB."), {
+        code: "htmlExportSourceTooLarge",
+      });
+    }
+    const url = documentPath && exportUrl(documentPath, undefined, false);
+    if (url) destinations.set(url, index);
+  });
+  const toc = chapters
+    .map((chapter, i) => `<li><a href="#doc-${i}">${escapeHtml(chapter.title)}</a></li>`)
+    .join("");
+  const articles = chapters.map(({ content, documentPath, title }, index) => {
+    const body = articleBody(content, {
+      ...options,
+      documentPath,
+      collection: { index, destinations },
+    });
+    return `<article id="doc-${index}"><div class="collection-title">${index + 1} · ${escapeHtml(title)}</div>${body}</article>`;
+  });
+  return htmlDocument(options, `<nav><ol>${toc}</ol></nav>${articles.join("")}`);
+}
+
+function articleBody(content: string, options: HtmlExportOptions): string {
   // Edits and ordinary text pastes can grow a normal session after its initial
   // file preflight. Check again before parsing, including unsaved documents.
   // UTF-16 length cheaply rejects obviously oversized input without encoding it.
@@ -158,7 +242,9 @@ export function buildHtmlExport(content: string, options: HtmlExportOptions): st
       code: "htmlExportSourceTooLarge",
     });
   }
-  const root: MarkdownNode = parser.parse(normalizeMathDelimiters(content));
+  const root: MarkdownNode = parser.parse(
+    normalizeMathDelimiters(content.slice(frontMatter(content).length)),
+  );
   const definitions = new Map<string, MarkdownNode>();
   const footnotes = new Map<string, MarkdownNode>();
   const headingIds = new WeakMap<MarkdownNode, string>();
@@ -171,7 +257,7 @@ export function buildHtmlExport(content: string, options: HtmlExportOptions): st
     while (usedIds.has(id)) id = `${base}-${suffix++}`;
     nextSuffix.set(base, suffix);
     usedIds.add(id);
-    return id;
+    return options.collection ? `doc-${options.collection.index}-${id}` : id;
   }
   const pending = [root];
   while (pending.length) {
@@ -203,8 +289,19 @@ export function buildHtmlExport(content: string, options: HtmlExportOptions): st
 
   function link(node: MarkdownNode, definition = node): string {
     const label = children(node);
-    const url = exportUrl(definition.url ?? "", options.documentPath, false);
+    let url = exportUrl(definition.url ?? "", options.documentPath, false);
     if (!url) return label;
+    if (options.collection) {
+      const split = url.indexOf("#");
+      const index =
+        split === 0
+          ? options.collection.index
+          : options.collection.destinations.get(split < 0 ? url : url.slice(0, split));
+      if (index !== undefined) {
+        const anchor = split < 0 ? "" : url.slice(split + 1);
+        url = "#doc-" + index + (anchor ? "-" + anchor : "");
+      }
+    }
     const title = definition.title ? ` title="${escapeHtml(definition.title)}"` : "";
     return `<a href="${escapeHtml(url)}"${title} rel="noreferrer">${label}</a>`;
   }
@@ -249,10 +346,37 @@ export function buildHtmlExport(content: string, options: HtmlExportOptions): st
     }
   }
 
+  function plainCell(cell: MarkdownNode) {
+    const parts = cell.children;
+    return parts?.length === 1 && parts[0]?.type === "text" ? (parts[0].value ?? "") : "";
+  }
+
   function render(node: MarkdownNode): string {
     switch (node.type) {
       case "root":
-        return children(node);
+        return (node.children ?? [])
+          .map((block, index, blocks) => {
+            const prev = blocks[index - 1];
+            if (
+              prev?.type === "heading" &&
+              prev.depth === 1 &&
+              block.type === "paragraph" &&
+              block.children
+            ) {
+              let count = 0;
+              const linksOnly = block.children.every((part) => {
+                if (part.type === "link" || part.type === "linkReference") {
+                  count++;
+                  return true;
+                }
+                return part.type === "text" && /^[\s/·•|｜、›→—]+$/u.test(part.value ?? "");
+              });
+              if (linksOnly && count >= 2 && nodeText(block).length <= 512)
+                return `<p class="prose-links">${children(block)}</p>\n`;
+            }
+            return render(block);
+          })
+          .join("");
       case "text":
         return escapeHtml(node.value ?? "");
       case "paragraph":
@@ -279,8 +403,19 @@ export function buildHtmlExport(content: string, options: HtmlExportOptions): st
         return "<br>\n";
       case "thematicBreak":
         return "<hr>\n";
-      case "blockquote":
-        return `<blockquote>${children(node)}</blockquote>\n`;
+      case "blockquote": {
+        const p = node.children?.[0];
+        const first = p?.children?.[0];
+        const marker =
+          p?.type === "paragraph" &&
+          first?.type === "text" &&
+          (p.children?.length === 1 ||
+            first.value?.includes("\n") ||
+            p.children?.[1]?.type === "break")
+            ? calloutType(first.value ?? "")
+            : undefined;
+        return `<blockquote${marker ? ` data-callout="${marker}"` : ""}>${children(node)}</blockquote>\n`;
+      }
       case "list": {
         const tag = node.ordered ? "ol" : "ul";
         const start =
@@ -345,13 +480,26 @@ export function buildHtmlExport(content: string, options: HtmlExportOptions): st
         return `<sup><a href="#${escapeHtml(id)}">${number}</a></sup>`;
       }
       case "table": {
+        const progress = node.children?.[0]?.children?.map((cell) =>
+          isProgressColumn(plainCell(cell)),
+        );
+        const statuses = node.children?.[0]?.children?.map((cell) =>
+          columnTone(plainCell(cell)),
+        );
         const rows = (node.children ?? []).map((row, index) => {
           const cellTag = index === 0 ? "th" : "td";
           const cells = (row.children ?? [])
             .map((cell, column) => {
               const alignment = node.align?.[column];
               const className = alignment ? ` class="align-${alignment}"` : "";
-              return `<${cellTag}${className}>${children(cell)}</${cellTag}>`;
+              const tone = index && statuses?.[column]?.(plainCell(cell).trim());
+              const amount = index && progress?.[column] && progressValue(plainCell(cell));
+              const meter = amount
+                ? ` data-progress="${amount}" style="--table-progress:${amount}"`
+                : "";
+              const body = children(cell);
+              const value = tone ? `<span data-status="${tone}">${body}</span>` : body;
+              return `<${cellTag}${className}${meter}>${value}</${cellTag}>`;
             })
             .join("");
           return `<tr>${cells}</tr>`;
@@ -376,5 +524,37 @@ export function buildHtmlExport(content: string, options: HtmlExportOptions): st
   const notesHtml = notes.length
     ? `<section class="footnotes"><ol>${notes.join("")}</ol></section>`
     : "";
-  return `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${options.portable ? "data:" : "file: http: https:"}; style-src 'unsafe-inline'; script-src 'none'; base-uri 'none'; form-action 'none'"><title>${escapeHtml(options.title)}</title><style>${EXPORT_STYLES}</style></head><body><main>${body}${notesHtml}</main></body></html>\n`;
+  return body + notesHtml;
+}
+
+// macOS WebKit prints Unicode fragments as links to the temporary HTML file.
+// Assign short destinations only to our generated headings, chapters and notes.
+// Run before inserting diagrams. User text and code are already HTML-escaped.
+function pdfAnchors(body: string) {
+  if (!body.includes('<a href="#')) return body;
+  const ids = new Map<string, string>();
+  const mapped = body.replace(
+    /<(h[1-6]|article|li) id="([^"]+)">/gu,
+    (_, tag: string, id: string) => {
+      const destination = "ns-" + ids.size;
+      ids.set(id, destination);
+      return `<${tag} id="${destination}">`;
+    },
+  );
+  return mapped.replace(/<a href="#([^"]*)"/gu, (_, value: string) => {
+    let fragment = value;
+    try {
+      fragment = decodeURIComponent(value);
+    } catch {
+      /* Broken escapes have no destination. */
+    }
+    const id = ids.get(fragment) ?? ids.get(markdownHeadingSlug(fragment));
+    // Never emit a dead link to a private scratch path for missing headings.
+    return id ? `<a href="#${id}"` : "<a";
+  });
+}
+
+function htmlDocument(options: HtmlExportOptions, content: string) {
+  if (options.pdf) content = pdfAnchors(content);
+  return `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${options.portable ? "data:" : "file: http: https:"}; style-src 'unsafe-inline'; script-src 'none'; base-uri 'none'; form-action 'none'"><title>${escapeHtml(options.title)}</title><style>${EXPORT_STYLES}</style></head><body><main>${content}</main></body></html>\n`;
 }

@@ -80,12 +80,12 @@ pub(super) fn open_in_browser(url: &str) -> BackendResult<()> {
                 ))
             }
         }
-        BrowserLaunch::Windows { url } => open_windows_browser(&url),
+        BrowserLaunch::Windows { url } => open_windows_target(&url),
     }
 }
 
 #[cfg(target_os = "windows")]
-fn open_windows_browser(url: &str) -> BackendResult<()> {
+pub(super) fn open_windows_target(url: &str) -> BackendResult<()> {
     use std::ffi::c_void;
     use std::ptr;
 
@@ -104,7 +104,7 @@ fn open_windows_browser(url: &str) -> BackendResult<()> {
     let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
     let target: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
     // SAFETY: both buffers are live, NUL-terminated UTF-16 strings. The validated
-    // URL is passed as the file target, never as shell code or command parameters.
+    // URL or document path is passed directly, never as shell code or parameters.
     let result = unsafe {
         ShellExecuteW(
             ptr::null_mut(),
@@ -120,13 +120,13 @@ fn open_windows_browser(url: &str) -> BackendResult<()> {
     } else {
         Err(BackendError::new(
             "externalOpenFailed",
-            format!("system browser launcher failed with code {result}"),
+            format!("system launcher failed with code {result}"),
         ))
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn open_windows_browser(_url: &str) -> BackendResult<()> {
+pub(super) fn open_windows_target(_url: &str) -> BackendResult<()> {
     Err(BackendError::new(
         "externalOpenFailed",
         "the Windows browser launcher is unavailable on this platform",

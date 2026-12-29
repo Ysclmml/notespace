@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { executeEditorContextMenuCommand } from "./editorCommands";
 import { clipboardImagePasteKind } from "../editor/clipboardImage";
+import { rebaseClipboard } from "../editor/copiedLinks";
 import {
   isOversizedInlineImagePaste,
   LARGE_PASTE_TEXT_THRESHOLD,
@@ -58,6 +59,38 @@ beforeEach(() => {
 });
 
 describe("editor context-menu commands", () => {
+  it("rebases the image menu's Markdown on paste without exposing its source folder", async () => {
+    let payload: Record<string, Blob> | undefined;
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        constructor(value: Record<string, Blob>) {
+          payload = value;
+        }
+      },
+    );
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { write: vi.fn().mockResolvedValue(undefined) },
+    });
+    const image = document.createElement("img");
+    image.alt = "图例";
+    image.dataset.visualImageDocument = "/a/private/doc.md";
+    image.dataset.visualImageReference = "./img.png";
+    expect(await executeEditorContextMenuCommand("copyImageMarkdown", image)).toBe(true);
+    const read = (blob: Blob) =>
+      new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = reject;
+        reader.readAsText(blob);
+      });
+    const text = await read(payload!["text/plain"]!);
+    const html = await read(payload!["text/html"]!);
+    expect(html).not.toContain("private");
+    expect(rebaseClipboard(text, html, "/a/other.md")).toBe("![图例](<private/img.png>)");
+  });
+
   it("copies and cuts the selected text from a text control", async () => {
     const input = document.createElement("textarea");
     input.value = "alpha beta";
@@ -252,7 +285,7 @@ describe("editor context-menu commands", () => {
     expect(native).not.toHaveBeenCalled();
   });
 
-  it.each(["removed", "changed", "renamed", "changed-markup"])(
+  it.each(["removed", "changed", "renamed", "changed-markup", "moved"])(
     "discards clipboard results when the source document was %s while reading",
     async (change) => {
       let finish!: (value: string) => void;
@@ -264,6 +297,7 @@ describe("editor context-menu commands", () => {
       editor.addEventListener("paste", received);
       const pending = executeEditorContextMenuCommand("paste", editor);
       if (change === "removed") editor.remove();
+      if (change === "moved") window.getSelection()!.collapse(editor.firstChild!, 8);
       if (change === "changed") editor.textContent = "new document text";
       if (change === "renamed") editor.setAttribute("data-document-id", "other.md");
       if (change === "changed-markup")
@@ -276,6 +310,25 @@ describe("editor context-menu commands", () => {
       expect(editor.textContent).not.toContain("late paste");
     },
   );
+
+  it("never cuts a different selection after writing to the clipboard", async () => {
+    let done!: () => void;
+    writeText.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        done = resolve;
+      }),
+    );
+    const input = document.createElement("textarea");
+    document.body.append(input);
+    input.value = "keep everything";
+    input.setSelectionRange(0, 4);
+    const result = executeEditorContextMenuCommand("cut", input);
+    input.setSelectionRange(5, 15);
+    done();
+    await expect(result).resolves.toBe(false);
+    expect(input.value).toBe("keep everything");
+    input.remove();
+  });
 
   it("supports WebViews without DataTransfer and ClipboardEvent constructors", async () => {
     vi.stubGlobal("DataTransfer", undefined);

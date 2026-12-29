@@ -17,11 +17,30 @@ const labels: EditorGroupTabsProps["labels"] = {
   splitRight: "Split right",
   moveTo: (label) => `Move to ${label}`,
   keepOpen: "Keep open",
+  previewHint: "Click to preview. Double-click to keep open.",
   close: "Close tab",
   closeAll: "Close all tabs",
   closeLeft: "Close tabs to the left",
   closeRight: "Close tabs to the right",
 };
+
+it("keeps the identifying suffix and the accessible name for tabs with matching prefixes", () => {
+  const names = ["工位过站校验规则-上线之前.md", "工位过站校验规则-上线之后.md"];
+  const tabs = names.map((name, i) => ({
+    id: String(i),
+    path: "/notes/" + name,
+    dirty: false,
+    preview: false,
+  }));
+  const { container } = render(<EditorGroupTabs {...props({ tabs, activeTabId: "0" })} />);
+  const labels = container.querySelectorAll(".tab-rail__label");
+  expect(Array.from(labels, (element) => element.getAttribute("aria-label"))).toEqual(
+    names,
+  );
+  expect(
+    Array.from(labels, (element) => element.querySelector(".note-tail")?.textContent),
+  ).toEqual(["上线之前", "上线之后"]);
+});
 
 function props(overrides: Partial<EditorGroupTabsProps> = {}): EditorGroupTabsProps {
   return {
@@ -45,6 +64,7 @@ function props(overrides: Partial<EditorGroupTabsProps> = {}): EditorGroupTabsPr
     onSplitRight: vi.fn(),
     onMove: vi.fn(),
     onKeepOpen: vi.fn(),
+    fileActions: () => [],
     onDragTabChange: vi.fn(),
     labels,
     ...overrides,
@@ -118,6 +138,30 @@ function row(name: string): HTMLElement {
 describe("EditorGroupTabs", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("reveals clipped tabs within the strip and leaves manual scrolling alone on edits", () => {
+    const input = props();
+    const { rerender } = render(<EditorGroupTabs {...input} />);
+    const first = row("/notes/alpha.md");
+    const last = row("/notes/gamma.json");
+    const list = first.parentElement!;
+    Object.defineProperties(list, {
+      clientWidth: { value: 300 },
+      scrollWidth: { value: 420 },
+    });
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(210, 0, 300, 40));
+    vi.spyOn(last, "getBoundingClientRect").mockReturnValue(new DOMRect(490, 0, 140, 30));
+    rerender(<EditorGroupTabs {...input} activeTabId="c" />);
+    expect(list.scrollLeft).toBe(120);
+    list.scrollLeft = 60;
+    const edited = input.tabs.map((tab) => ({ ...tab, dirty: true }));
+    rerender(<EditorGroupTabs {...input} tabs={edited} activeTabId="c" />);
+    expect(list.scrollLeft).toBe(60);
+    vi.spyOn(first, "getBoundingClientRect").mockReturnValue(new DOMRect(150, 0, 140, 30));
+    rerender(<EditorGroupTabs {...input} />);
+    expect(list.scrollLeft).toBe(0);
+    expect(screen.getByRole("navigation").scrollLeft).toBe(0);
+  });
+
   it("renders local active state, basenames, dirty status, and independent actions", () => {
     const input = props();
     const { rerender } = render(<EditorGroupTabs {...input} />);
@@ -145,6 +189,12 @@ describe("EditorGroupTabs", () => {
     const input = props();
     render(<EditorGroupTabs {...input} />);
     const preview = screen.getByTitle("C:\\notes\\beta.py");
+    expect(preview).toHaveAccessibleDescription(labels.previewHint);
+    expect(preview.querySelector(".tab-rail__label")).toHaveAttribute(
+      "title",
+      "C:\\notes\\beta.py\n" + labels.previewHint,
+    );
+    expect(screen.getByTitle("/notes/alpha.md")).not.toHaveAttribute("aria-description");
     fireEvent.doubleClick(preview);
     expect(input.onKeepOpen).toHaveBeenCalledExactlyOnceWith("b");
     fireEvent.contextMenu(preview, { clientX: 30, clientY: 30 });
@@ -333,4 +383,43 @@ describe("EditorGroupTabs", () => {
     rerender(<EditorGroupTabs {...input} draggedTabId="a" />);
     expect(rail).not.toHaveClass("editor-group-tabs--drop-append");
   });
+});
+
+it("distinguishes nested duplicates and keeps a preview without activating it", () => {
+  const input = props({
+    tabs: [
+      {
+        id: "a",
+        path: "/a/sub/file.md",
+        preview: false,
+        dirty: true,
+        externalWarning: "Conflict",
+      },
+      { id: "b", path: "/b/sub/file.md", preview: true, dirty: false },
+    ],
+  });
+  render(<EditorGroupTabs {...input} />);
+  expect(screen.getByText("a/sub")).toBeVisible();
+  expect(screen.getByText("b/sub")).toBeVisible();
+  expect(screen.getByLabelText("Conflict")).toBeVisible();
+  fireEvent.click(screen.getByLabelText("Keep open · file.md"));
+  expect(input.onKeepOpen).toHaveBeenCalledWith("b");
+  expect(input.onActivate).not.toHaveBeenCalled();
+});
+
+it("numbers two views of the same file without exposing its absolute path in the rail", () => {
+  const input = props({
+    tabs: ["a", "b"].map((id) => ({
+      id,
+      path: "/notes/design.md",
+      preview: false,
+      dirty: false,
+    })),
+  });
+  render(<EditorGroupTabs {...input} />);
+  expect(screen.getByText("1/2")).toBeVisible();
+  expect(screen.getAllByTitle("/notes/design.md")).toHaveLength(2);
+  expect(screen.queryByText(/\/notes/)).toBeNull();
+  fireEvent.click(screen.getByText("2/2"));
+  expect(input.onActivate).toHaveBeenCalledWith("b");
 });

@@ -66,10 +66,23 @@ function captureEditorSelection(target: EventTarget | null): RestoreSelection | 
   const range = selection.getRangeAt(0);
   if (!surface.contains(range.commonAncestorContainer)) return null;
   const preservedRange = range.cloneRange();
+  const backward =
+    !range.collapsed &&
+    selection.anchorNode === range.endContainer &&
+    selection.anchorOffset === range.endOffset;
   return () => {
     if (!surface.isConnected || !preservedRange.commonAncestorContainer.isConnected) return;
     const liveSelection = window.getSelection();
     if (!liveSelection) return;
+    if (backward) {
+      liveSelection.setBaseAndExtent(
+        preservedRange.endContainer,
+        preservedRange.endOffset,
+        preservedRange.startContainer,
+        preservedRange.startOffset,
+      );
+      return;
+    }
     liveSelection.removeAllRanges();
     liveSelection.addRange(preservedRange);
   };

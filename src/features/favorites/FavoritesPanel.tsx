@@ -10,6 +10,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { ambiguousNoteNames } from "../workspace/workspaceFileName";
+import { NoteName } from "../workspace/NoteName";
+import { QuickOpenIcon, StarIcon } from "../../app/shell/icons";
 import type { AppLocale } from "../../app/settings";
 import { translate } from "../../app/i18n";
 import type { DesktopAdapter } from "../../infrastructure/tauri/desktopAdapter";
@@ -26,24 +29,6 @@ export interface FavoritesPanelProps {
   readonly onHide?: () => void;
   readonly inspectPaths?: DesktopAdapter["inspectDocuments"];
   readonly visible?: boolean;
-}
-
-function FavoriteGlyph({ file = false }: { readonly file?: boolean }) {
-  return (
-    <svg aria-hidden="true" height="16" viewBox="0 0 18 18" width="16">
-      <path
-        d={
-          file
-            ? "M4 2.5h6l4 4v9H4zM10 2.5v4h4M6.5 10h5M6.5 12.5h4"
-            : "m9 2 2.1 4.25 4.7.7-3.4 3.3.8 4.7L9 12.75 4.8 15l.8-4.75-3.4-3.3 4.7-.7z"
-        }
-        fill="none"
-        stroke="currentColor"
-        strokeLinejoin="round"
-        strokeWidth="1.3"
-      />
-    </svg>
-  );
 }
 
 interface FavoritesContextMenuState {
@@ -77,7 +62,10 @@ function FavoritesContextMenu({
       x: Math.max(8, Math.min(menu.x, window.innerWidth - bounds.width - 8)),
       y: Math.max(8, Math.min(menu.y, window.innerHeight - bounds.height - 8)),
     });
-    if (menu.keyboard) element.querySelector<HTMLButtonElement>("button")?.focus();
+    if (menu.keyboard)
+      element
+        .querySelector<HTMLButtonElement>("button:not(:disabled)")
+        ?.focus({ preventScroll: true });
     else element.focus({ preventScroll: true });
   }, [menu]);
 
@@ -86,7 +74,7 @@ function FavoritesContextMenu({
       if (!menuRef.current?.contains(event.target as Node)) onClose();
     };
     const closeFromEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.isComposing || event.keyCode === 229 || event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
@@ -96,12 +84,14 @@ function FavoritesContextMenu({
     document.addEventListener("contextmenu", closeFromOutside, true);
     document.addEventListener("scroll", closeFromOutside, true);
     document.addEventListener("keydown", closeFromEscape);
+    window.addEventListener("blur", onClose);
     window.addEventListener("resize", onClose);
     return () => {
       document.removeEventListener("pointerdown", closeFromOutside, true);
       document.removeEventListener("contextmenu", closeFromOutside, true);
       document.removeEventListener("scroll", closeFromOutside, true);
       document.removeEventListener("keydown", closeFromEscape);
+      window.removeEventListener("blur", onClose);
       window.removeEventListener("resize", onClose);
     };
   }, [menu, onClose]);
@@ -115,13 +105,16 @@ function FavoritesContextMenu({
         event.stopPropagation();
       }}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Tab") {
           onClose();
           return;
         }
         if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
-        event.currentTarget.querySelector<HTMLButtonElement>("button")?.focus();
+        event.currentTarget
+          .querySelector<HTMLButtonElement>("button:not(:disabled)")
+          ?.focus({ preventScroll: true });
       }}
       ref={menuRef}
       role="menu"
@@ -161,6 +154,11 @@ export function FavoritesPanel({
   const [contextMenu, setContextMenu] = useState<FavoritesContextMenuState | null>(null);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
   const boundedPaths = useMemo(() => normalizeFavorites(paths, true), [paths]);
+  const ambiguous = useMemo(
+    () =>
+      ambiguousNoteNames(boundedPaths.map((path) => path.split(/[/\\]/u).at(-1) ?? path)),
+    [boundedPaths],
+  );
   const duplicateNames = useMemo(() => {
     const seen = new Set<string>();
     const duplicates = new Set<string>();
@@ -247,9 +245,15 @@ export function FavoritesPanel({
         title={onHide ? translate(locale, "favorites.hideHint") : undefined}
         type="button"
       >
-        <FavoriteGlyph />
+        <StarIcon width="16" height="16" />
         <span>{labels.title}</span>
-        <span className="favorites-panel__count">{boundedPaths.length}</span>
+        {boundedPaths.length === 0 && expanded ? (
+          <span className="favorites-panel__empty" title={labels.hint}>
+            {labels.empty}
+          </span>
+        ) : (
+          <span className="favorites-panel__count">{boundedPaths.length}</span>
+        )}
         <svg
           aria-hidden="true"
           className="favorites-panel__chevron"
@@ -268,12 +272,7 @@ export function FavoritesPanel({
         </svg>
       </button>
       <div hidden={!expanded} id={listId}>
-        {boundedPaths.length === 0 ? (
-          <div className="favorites-panel__empty">
-            <p>{labels.empty}</p>
-            <p>{labels.hint}</p>
-          </div>
-        ) : (
+        {boundedPaths.length > 0 && (
           <ul aria-label={labels.title}>
             {boundedPaths.map((path) => {
               const segments = path.replaceAll("\\", "/").split("/");
@@ -307,8 +306,10 @@ export function FavoritesPanel({
                     }}
                     type="button"
                   >
-                    <FavoriteGlyph file />
-                    <span className="favorites-panel__name">{name}</span>
+                    <QuickOpenIcon width="16" height="16" />
+                    <span className="favorites-panel__name">
+                      <NoteName name={name} ambiguous={ambiguous} />
+                    </span>
                     {hint && <small className="favorites-panel__hint">{hint}</small>}
                   </button>
                   {unavailable && (

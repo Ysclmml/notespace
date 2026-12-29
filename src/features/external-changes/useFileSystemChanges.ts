@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 
 import type { DesktopAdapter } from "../../infrastructure/tauri/desktopAdapter";
 
+const DOCUMENT_DELAY_MS = 40;
 const EVENT_DELAY_MS = 250;
 const EVENT_MAX_DELAY_MS = 1_000;
 const FALLBACK_INTERVAL_MS = 30_000;
@@ -70,6 +71,8 @@ export function useFileSystemChanges({
     let pendingAll = false;
     let pendingCharacters = 0;
     const pendingPaths = new Set<string>();
+    const observedDocuments = new Set(paths);
+    let lastDocumentEvent = -Infinity;
 
     const reportError = (error: unknown) => {
       if (disposed) return;
@@ -119,8 +122,18 @@ export function useFileSystemChanges({
         pendingPaths.clear();
         pendingCharacters = 0;
       }
+      // The native watcher already batches for 150 ms. Give an isolated
+      // document revision a short route, but keep the quiet period during
+      // build bursts, repeated saves and rename storms.
+      let delay = EVENT_DELAY_MS;
+      if (!pendingAll && changedPaths?.some((path) => observedDocuments.has(path))) {
+        const now = performance.now();
+        if (now - lastDocumentEvent >= EVENT_DELAY_MS && quietTimer === undefined)
+          delay = DOCUMENT_DELAY_MS;
+        lastDocumentEvent = now;
+      }
       window.clearTimeout(quietTimer);
-      quietTimer = window.setTimeout(flush, EVENT_DELAY_MS);
+      quietTimer = window.setTimeout(flush, delay);
       maximumTimer ??= window.setTimeout(flush, EVENT_MAX_DELAY_MS);
     };
 

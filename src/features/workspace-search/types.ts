@@ -4,6 +4,8 @@ export interface WorkspaceSearchRoot {
 }
 
 export interface WorkspaceSearchMatch {
+  readonly draftKey?: number;
+  readonly contextOnly?: boolean;
   readonly path: string;
   readonly relativePath: string;
   readonly rootPath: string;
@@ -13,6 +15,9 @@ export interface WorkspaceSearchMatch {
   /** UTF-16 length of the first match on this line. */
   readonly matchLength: number;
   readonly snippet: string;
+  readonly heading?: string | null;
+  readonly before?: readonly [number, string] | null;
+  readonly after?: readonly [number, string] | null;
   /** Zero-based UTF-16 range within snippet, clipped before its trailing ellipsis. */
   readonly snippetMatchStart: number;
   readonly snippetMatchEnd: number;
@@ -42,6 +47,20 @@ export interface WorkspaceSearchViewState {
   readonly outcome: WorkspaceSearchOutcome | null;
   readonly resultsScrollTop: number;
   readonly selectedResultKey: string | null;
+  readonly drafts?: boolean;
+  /** One bounded, in-memory result snapshot for the inactive source. */
+  readonly otherSource?: Pick<
+    WorkspaceSearchViewState,
+    | "caseSensitive"
+    | "query"
+    | "outcome"
+    | "foldedFiles"
+    | "resultsScrollTop"
+    | "selectedResultKey"
+    | "criteriaVersion"
+  >;
+  readonly showContext?: boolean;
+  readonly foldedFiles?: ReadonlySet<string>;
 }
 
 export function createWorkspaceSearchViewState(): WorkspaceSearchViewState {

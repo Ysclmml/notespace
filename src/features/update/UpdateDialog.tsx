@@ -1,3 +1,4 @@
+import { restoreDialogFocus } from "../../app/shell/dialogFocus";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -35,7 +36,7 @@ export function UpdateDialog({
     mounted.current = true;
     const returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    laterRef.current?.focus();
+    laterRef.current?.focus({ preventScroll: true });
 
     const keyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey) {
@@ -65,12 +66,12 @@ export function UpdateDialog({
     return () => {
       mounted.current = false;
       window.removeEventListener("keydown", keyDown, true);
-      if (returnFocus?.isConnected) returnFocus.focus();
+      restoreDialogFocus(returnFocus);
     };
   }, []);
 
   useEffect(() => {
-    if (opening) laterRef.current?.focus();
+    if (opening) laterRef.current?.focus({ preventScroll: true });
   }, [opening]);
 
   const openRelease = async () => {
@@ -104,7 +105,7 @@ export function UpdateDialog({
         aria-describedby={descriptionId}
         aria-labelledby={titleId}
         aria-modal="true"
-        className="update-dialog"
+        className="dialog-surface update-dialog"
         ref={dialogRef}
         role="dialog"
       >
@@ -128,6 +129,7 @@ export function UpdateDialog({
         )}
         <footer>
           <button
+            className="dialog-button"
             disabled={opening}
             onClick={() => {
               onSkip(update.latestVersion);
@@ -136,12 +138,12 @@ export function UpdateDialog({
           >
             {t("update.skipVersion")}
           </button>
-          <button onClick={onClose} ref={laterRef} type="button">
+          <button className="dialog-button" onClick={onClose} ref={laterRef} type="button">
             {t("update.later")}
           </button>
           <button
             aria-busy={opening}
-            className="primary-button"
+            className="dialog-button dialog-button--primary"
             disabled={opening}
             onClick={() => void openRelease()}
             type="button"

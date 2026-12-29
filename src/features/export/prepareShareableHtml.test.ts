@@ -47,6 +47,47 @@ describe("shareable HTML preparation", () => {
     expect(body).toContain("```mermaid");
   });
 
+  it("uses printable destinations for Chinese links, escaped anchors and chapter links in PDF only", async () => {
+    const note =
+      "[小节](#工位) [重复](#%E5%B7%A5%E4%BD%8D-1) [跨篇](./b.md#检查) [缺失](#无) [外部](https://example.org/#here)\n\n## 工位\n\n## 工位";
+    const html = await prepareShareableHtml(note, { title: "A" });
+    expect(html.html).toContain('href="#工位"');
+    const pdf = await prepareShareableHtml(
+      note,
+      { title: "A", pdf: true, documentPath: "/r/a.md" },
+      [{ title: "B", documentPath: "/r/b.md", content: "## 检查" }],
+    );
+    const doc = new DOMParser().parseFromString(pdf.html, "text/html");
+    const links = [...doc.querySelectorAll("article a")];
+    expect(links.slice(0, 3).map((el) => el.getAttribute("href"))).toEqual(
+      [...doc.querySelectorAll("h2")].map((el) => "#" + el.id),
+    );
+    expect(links[3]?.getAttribute("href")).toBeNull();
+    expect(links[4]?.getAttribute("href")).toBe("https://example.org/#here");
+    for (const a of doc.querySelectorAll('a[href^="#"]')) {
+      const dest = a.getAttribute("href")!;
+      expect(dest).toMatch(/^#ns-\d+$/u);
+      expect(doc.querySelector(dest)).not.toBeNull();
+    }
+  });
+
+  it("keeps linked local images and heading targets distinct from remote resources", async () => {
+    const data = await prepareShareableHtml(
+      "[![工位](./figure.png)](https://example.org/reference) [小节](#check)\n\n## Check",
+      { title: "检查", documentPath: "/synthetic/note.md" },
+    );
+    const doc = new DOMParser().parseFromString(data.html, "text/html");
+    expect(data.images).toHaveLength(1);
+    expect(data.images[0]?.source).toBe("file:///synthetic/figure.png");
+    expect(
+      doc.querySelector('a[href="https://example.org/reference"] img')?.getAttribute("src"),
+    ).toBe(data.images[0]?.id);
+    expect(doc.querySelector("h2")?.id).toBeTruthy();
+    expect(doc.querySelector('a[href^="#"]')?.getAttribute("href")).toBe(
+      "#" + doc.querySelector("h2")?.id,
+    );
+  });
+
   it("collects and deduplicates local/remote image sources without fetching them in JS", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
@@ -140,4 +181,37 @@ describe("shareable HTML preparation", () => {
     expect(result).not.toContain("https:");
     expect(result).toContain('href="#export-mermaid-3-chart"');
   });
+});
+
+it("exports isolated chapters with shared image and diagram budgets and working fragment targets", async () => {
+  const result = await prepareShareableHtml(
+    "# Same\n\n[本篇](#same) [下篇](../b/book.md#same) ![A][img]\n\n[img]: photo.png",
+    { title: "A", documentPath: "/r/a/book.md" },
+    [
+      {
+        title: "<B>",
+        documentPath: "/r/b/book.md",
+        content: "# Same\n\n[本篇](#same) ![B][img]\n\n[img]: photo.png",
+      },
+    ],
+  );
+  const doc = new DOMParser().parseFromString(result.html, "text/html");
+  expect([...doc.querySelectorAll("article h1")].map((h) => h.id)).toEqual([
+    "doc-0-same",
+    "doc-1-same",
+  ]);
+  expect([...doc.querySelectorAll("article a")].map((a) => a.getAttribute("href"))).toEqual(
+    ["#doc-0-same", "#doc-1-same", "#doc-1-same"],
+  );
+  expect(doc.querySelector("nav")?.textContent).toContain("<B>");
+  expect(result.images.map((i) => i.source)).toEqual([
+    "file:///r/a/photo.png",
+    "file:///r/b/photo.png",
+  ]);
+  expect(doc.querySelectorAll("script, nav b")).toHaveLength(0);
+  await expect(
+    prepareShareableHtml("x", { title: "a" }, [
+      { content: "x".repeat(8 * 1024 * 1024), title: "b" },
+    ]),
+  ).rejects.toMatchObject({ code: "htmlExportSourceTooLarge" });
 });

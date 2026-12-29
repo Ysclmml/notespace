@@ -1,3 +1,4 @@
+import { visibleInScope } from "./workspaceFocus";
 import type {
   AppState,
   DocumentId,
@@ -36,11 +37,23 @@ export function selectTabGroupId(state: AppState, tabId: TabId): EditorGroupId |
 export function selectEditorGroups(
   state: AppState,
 ): { id: EditorGroupId; tabs: Tab[]; activeTab: Tab | undefined }[] {
-  return state.editorGroups.map((group) => ({
+  const groups = state.editorGroups.map((group) => ({
     id: group.id,
-    tabs: group.tabIds.flatMap((tabId) => (state.tabs[tabId] ? [state.tabs[tabId]] : [])),
+    tabs: group.tabIds.flatMap((tabId) =>
+      state.tabs[tabId] && visibleInScope(state, state.tabs[tabId])
+        ? [state.tabs[tabId]]
+        : [],
+    ),
     activeTab: group.activeTabId === null ? undefined : state.tabs[group.activeTabId],
   }));
+  return state.workspaceFocus
+    ? groups.filter(
+        (group) =>
+          group.tabs.length ||
+          group.id === state.activeEditorGroupId ||
+          state.editorGroups.find((g) => g.id === group.id)?.keepEmpty,
+      )
+    : groups;
 }
 
 export function selectSession(

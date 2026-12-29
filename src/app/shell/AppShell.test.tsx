@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { undo, redo } from "@codemirror/commands";
 import { language as codeMirrorLanguage } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { StrictMode, type ReactElement } from "react";
@@ -686,6 +687,21 @@ function renderShell(shell: ReactElement, initialSettings?: Partial<AppSettings>
   );
 }
 
+// Wait for the fixture row without querying every control in the shell on
+// each DOM mutation while the workspace is mounting.
+async function openMainFromTree() {
+  const row = await waitFor(() => {
+    const target = document.querySelector<HTMLButtonElement>(
+      '.workspace-tree__row[aria-description="main.md"]',
+    );
+    if (!target) throw new Error("Workspace row was not mounted");
+    return target;
+  });
+  expect(row).toHaveRole("button");
+  expect(row).toHaveAccessibleName(/^main\.md/);
+  fireEvent.click(row);
+}
+
 async function waitForEditorView(element: HTMLElement): Promise<EditorView> {
   return waitFor(() => {
     const editor = element.matches(".cm-editor")
@@ -699,10 +715,91 @@ async function waitForEditorView(element: HTMLElement): Promise<EditorView> {
 }
 
 describe("AppShell", () => {
+  it("bookmarks the visible heading and selected text without editing or moving the document", async () => {
+    const { container } = renderShell(<AppShell adapter={new AnchorDesktopAdapter()} />);
+    fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
+    fireEvent.click(await screen.findByRole("button", { name: /main\.md/ }));
+    const body = await screen.findByText(
+      "Body",
+      { selector: ".ProseMirror p" },
+      { timeout: 3000 },
+    );
+    const tool = await screen.findByLabelText("划线并加入书签（仅本机）");
+    const editor = body.closest<HTMLElement>(".visual-markdown-editor")!;
+    const prose = body.closest<HTMLElement>(".ProseMirror")!;
+    Object.defineProperties(editor, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1600 },
+    });
+    editor.scrollTop = 300;
+    fireEvent.scroll(editor);
+    fireEvent.click(screen.getByRole("tab", { name: "书签" }));
+    const panel = within(screen.getByRole("region", { name: "书签和划线" }));
+    const bookmark = panel.getByRole("button", { name: "收藏当前章节" });
+    fireEvent.click(bookmark);
+    fireEvent.click(bookmark);
+    expect(container.querySelectorAll(".reading-mark")).toHaveLength(1);
+    expect(container.querySelector(".reading-mark strong")).toHaveTextContent(
+      "Local section",
+    );
+    expect(editor.scrollTop).toBe(300);
+    prose.focus({ preventScroll: true });
+    const range = new Range();
+    range.selectNodeContents(body);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    expect(window.getSelection()?.toString()).toBe("Body");
+    fireEvent.pointerDown(tool);
+    expect(container.querySelector(".reading-highlight")).toHaveTextContent("Body");
+    fireEvent.pointerDown(tool);
+    expect(container.querySelectorAll(".reading-mark")).toHaveLength(2);
+    expect(panel.queryByRole("button", { name: "移除" })).toBeNull();
+    fireEvent.click(panel.getByRole("button", { name: "筛选与回顾" }));
+    fireEvent.click(panel.getByRole("button", { name: "划线 1" }));
+    fireEvent.click(panel.getByRole("button", { name: /更多操作 · Body/ }));
+    expect(container.querySelectorAll(".reading-mark")).toHaveLength(1);
+    const remove = panel.getByRole("button", { name: "移除" });
+    fireEvent.click(remove);
+    fireEvent.keyDown(remove, { key: "Escape" });
+    expect(remove).toHaveTextContent(/^移除$/);
+    fireEvent.click(remove);
+    fireEvent.blur(remove);
+    expect(remove).toHaveTextContent(/^移除$/);
+    fireEvent.click(remove);
+    const confirm = panel.getByRole("button", { name: "确认移除" });
+    // WebKit's default mouse down would blur the armed button before click.
+    expect(fireEvent.mouseDown(confirm, { button: 0 })).toBe(false);
+    fireEvent.mouseUp(confirm);
+    fireEvent.click(confirm);
+    expect(container.querySelector(".reading-highlight")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "阅读" }));
+    const selected = new Range();
+    selected.selectNodeContents(body);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(selected);
+    const highlight = panel.getByRole("button", { name: "划线" });
+    expect(fireEvent.mouseDown(highlight)).toBe(false);
+    fireEvent.click(highlight);
+    expect(container.querySelector(".reading-highlight")).toHaveTextContent("Body");
+    expect(container.querySelectorAll(".reading-mark")).toHaveLength(2);
+    fireEvent.click(panel.getByRole("button", { name: "章节 1" }));
+    fireEvent.click(panel.getByRole("button", { name: /更多操作 · Local section/ }));
+    fireEvent.click(panel.getByRole("button", { name: "移除" }));
+    const removeChapter = panel.getByRole("button", { name: "确认移除" });
+    expect(fireEvent.mouseDown(removeChapter, { button: 0 })).toBe(false);
+    fireEvent.mouseUp(removeChapter);
+    fireEvent.click(removeChapter);
+    expect(panel.getByRole("button", { name: "章节 0" })).toBeInTheDocument();
+    expect(container.querySelector(".reading-highlight")).toHaveTextContent("Body");
+    expect(editor.scrollTop).toBe(300);
+    expect(container.querySelector(".tab-rail__dirty")).toBeNull();
+  });
+
   it("does not expose LAN sharing when the adapter has no sharing capability", () => {
     renderShell(<AppShell adapter={new DemoDesktopAdapter()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "工作区与窗口" }));
     expect(screen.queryByRole("menuitem", { name: "移动访问…" })).not.toBeInTheDocument();
   });
 
@@ -714,6 +811,7 @@ describe("AppShell", () => {
     await screen.findByRole("button", { name: /main\.md/ });
     const moreActions = screen.getByRole("button", { name: "更多操作" });
     fireEvent.click(moreActions);
+    fireEvent.click(screen.getByRole("menuitem", { name: "工作区与窗口" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "移动访问…" }));
 
     const dialog = await screen.findByRole("dialog", { name: "移动访问" });
@@ -739,6 +837,7 @@ describe("AppShell", () => {
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
     await screen.findByRole("button", { name: /main\.md/ });
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "工作区与窗口" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "移动访问…" }));
     const dialog = await screen.findByRole("dialog", { name: "移动访问" });
 
@@ -755,6 +854,7 @@ describe("AppShell", () => {
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
     await screen.findByRole("button", { name: /main\.md/ });
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "工作区与窗口" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "移动访问…" }));
     const dialog = await screen.findByRole("dialog", { name: "移动访问" });
     fireEvent.click(within(dialog).getByRole("button", { name: "开启移动访问" }));
@@ -778,6 +878,7 @@ describe("AppShell", () => {
       name: "折叠工作区 · Anchor fixtures",
     });
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "工作区与窗口" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "移动访问…" }));
     const dialog = await screen.findByRole("dialog", { name: "移动访问" });
     fireEvent.click(within(dialog).getByRole("button", { name: "开启移动访问" }));
@@ -800,6 +901,7 @@ describe("AppShell", () => {
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
     await screen.findByRole("button", { name: /main\.md/ });
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "工作区与窗口" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "移动访问…" }));
     const dialog = await screen.findByRole("dialog", { name: "移动访问" });
     fireEvent.change(within(dialog).getByRole("spinbutton", { name: "端口" }), {
@@ -817,12 +919,10 @@ describe("AppShell", () => {
   it("renders an actionable local-first welcome screen", () => {
     renderShell(<AppShell adapter={new DemoDesktopAdapter()} />);
 
-    expect(
-      screen.getByRole("heading", { name: "把本地文档，当作可以编辑的浏览器。" }),
-    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: "笔记空间" })).toBeVisible();
     expect(screen.getByRole("button", { name: "打开演示工作区" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "后退" })).toBeDisabled();
-    expect(screen.getByText("可视化编辑 Markdown", { exact: false })).toBeVisible();
+    expect(screen.getByRole("button", { name: "打开文件…" })).toBeEnabled();
   });
 
   it("opens the browser demo workspace and exposes its Markdown tree", async () => {
@@ -1024,6 +1124,7 @@ describe("AppShell", () => {
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
     await screen.findByRole("button", { name: /a\.json/ });
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "工作区与窗口" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "添加工作区…" }));
     await screen.findByRole("button", { name: /b\.rs/ });
     expect(container.querySelector(".workspace-tree__toolbar")).toBeNull();
@@ -1044,9 +1145,9 @@ describe("AppShell", () => {
     expect(screen.getByRole("button", { name: /a\.json/ })).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: "大纲" }));
     fireEvent.click(screen.getByRole("tab", { name: "文件" }));
-    expect(screen.queryByRole("menu", { name: "文件操作" })).toBeNull();
+    expect(screen.queryByRole("menu", { name: /^文件操作/ })).toBeNull();
     fireEvent.contextMenu(screen.getByRole("tabpanel"), { clientX: 55, clientY: 410 });
-    expect(await screen.findByRole("menu", { name: "文件操作" })).toBeVisible();
+    expect(await screen.findByRole("menu", { name: "文件操作 · 工作区 B" })).toBeVisible();
   });
 
   it("opens a file in a new tab from its context menu without replacing the current tab", async () => {
@@ -1070,14 +1171,92 @@ describe("AppShell", () => {
     expect(await screen.findByRole("button", { name: /a\.json/ })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "工作区与窗口" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "添加工作区…" }));
     expect(await screen.findByRole("button", { name: /b\.rs/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /a\.json/ })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "切换工作区" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /工作区 A/ }));
+    const first = screen.getByRole("menuitem", { name: /^工作区 A/ });
+    const second = screen.getByRole("menuitem", { name: /^工作区 B/ });
+    const remove = screen.getByRole("menuitem", { name: "从列表移除 工作区 B" });
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(second, { key: "ArrowRight" });
+    const style = screen.getByRole("menuitem", { name: "图标与颜色 · 工作区 B" });
+    expect(style).toHaveFocus();
+    fireEvent.keyDown(style, { key: "ArrowRight" });
+    expect(remove).toHaveFocus();
+    fireEvent.keyDown(remove, { key: "ArrowLeft" });
+    expect(style).toHaveFocus();
+    fireEvent.keyDown(style, { key: "ArrowLeft" });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(second, { key: "ArrowUp" });
+    expect(first).toHaveFocus();
+    fireEvent.click(first);
     expect(await screen.findByRole("button", { name: /a\.json/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /b\.rs/ })).toBeVisible();
+    const switcher = screen.getByRole("button", { name: "切换工作区" });
+    fireEvent.click(switcher);
+    expect(screen.getByRole("menuitemradio", { name: "联合工作区" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "聚焦工作区" }));
+    expect(screen.queryByRole("button", { name: /b\.rs/ })).toBeNull();
+    fireEvent.click(switcher);
+    fireEvent.click(screen.getByRole("menuitem", { name: /^工作区 B/ }));
+    expect(screen.queryByRole("button", { name: /a\.json/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /b\.rs/ })).toBeVisible();
+    fireEvent.click(switcher);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "联合工作区" }));
+    expect(screen.getByRole("button", { name: /a\.json/ })).toBeVisible();
+  });
+
+  it("keeps the active root and query when Quick Open cannot read a file in another root", async () => {
+    const adapter = new MultipleWorkspaceAdapter();
+    const { container } = renderShell(<AppShell adapter={adapter} />);
+    fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
+    await screen.findByRole("button", { name: /^a\.json/ });
+    fireEvent.click(screen.getByRole("button", { name: "切换工作区" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "添加工作区…" }));
+    await screen.findByRole("button", { name: /^b\.rs/ });
+    const identity = () => container.querySelector(".workspace-identity__current");
+    expect(identity()).toHaveTextContent("工作区 B");
+    vi.spyOn(adapter, "openDocument").mockRejectedValueOnce(new Error("fixture missing"));
+    fireEvent.click(screen.getByRole("button", { name: "快速打开 Ctrl+K" }));
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "a.json" } });
+    fireEvent.click(screen.getByRole("option", { name: /a\.json/ }));
+    await screen.findByRole("alert");
+    expect(input).toHaveValue("a.json");
+    expect(identity()).toHaveTextContent("工作区 B");
+    fireEvent.click(screen.getByRole("option", { name: /a\.json/ }));
+    await waitFor(() => expect(identity()).toHaveTextContent("工作区 A"));
+  });
+
+  it("leaves the first workspace tab available after Quick Open crosses roots", async () => {
+    const { container } = renderShell(
+      <AppShell adapter={new MultipleWorkspaceAdapter()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^a\.json/ }));
+    const tabs = await screen.findByRole("navigation", { name: "文档标签页" });
+    await within(tabs).findByTitle("/workspace-a/a.json");
+    fireEvent.click(screen.getByRole("button", { name: "切换工作区" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "添加工作区…" }));
+    await screen.findByRole("button", { name: /^b\.rs/ });
+    fireEvent.click(screen.getByRole("button", { name: "快速打开 Ctrl+K" }));
+    fireEvent.click(screen.getByRole("option", { name: /b\.rs/ }));
+    await within(tabs).findByTitle("/workspace-b/b.rs");
+    expect(container.querySelectorAll(".tab-rail__tab")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "切换工作区" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "聚焦工作区" }));
+    expect(container.querySelector(".tab-rail__tab")).toHaveTextContent("b.rs");
+    fireEvent.click(screen.getByRole("button", { name: "切换工作区" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^工作区 A/ }));
+    expect(container.querySelector(".tab-rail__tab")).toHaveTextContent("a.json");
   });
 
   it("opens JSON and shell files in the main tab as CodeMirror code, then closes the last tab", async () => {
@@ -1124,9 +1303,7 @@ describe("AppShell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "关闭 start.sh" }));
     await waitFor(() => expect(screen.queryByTestId("code-file-preview")).toBeNull());
-    expect(
-      screen.getByRole("heading", { name: "把本地文档，当作可以编辑的浏览器。" }),
-    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: "笔记空间" })).toBeVisible();
   });
 
   it("opens a workspace rather than a single file with Cmd-Shift-O", async () => {
@@ -1162,18 +1339,19 @@ describe("AppShell", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /设置/ }));
     expect(screen.getByRole("dialog", { name: "设置" })).toBeVisible();
 
-    fireEvent.change(screen.getByLabelText("界面语言"), {
-      target: { value: "en-US" },
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: "界面语言" }));
+    fireEvent.click(screen.getByRole("option", { name: "English" }));
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Quick Open/ })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Files" })).toBeVisible();
   });
 
   it("creates an editable text file and relocates its tab after Save As", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     const { container } = renderShell(<AppShell adapter={new AnchorDesktopAdapter()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新建" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "新建文本文件" }));
     const editor = await screen.findByLabelText("代码编辑器");
     const view = await waitForEditorView(editor);
@@ -1181,7 +1359,13 @@ describe("AppShell", () => {
 
     await waitFor(() => expect(container.querySelector(".tab-rail__dirty")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /另存为/ }));
+    const saveAs = screen.getByRole("menuitem", { name: /另存为/ });
+    const save = within(saveAs.parentElement!).getByRole("menuitem", { name: /保存/ });
+    fireEvent.keyDown(save, { key: "ArrowRight" });
+    expect(saveAs).toHaveFocus();
+    fireEvent.keyDown(saveAs, { key: "ArrowLeft" });
+    expect(save).toHaveFocus();
+    fireEvent.click(saveAs);
 
     await waitFor(() =>
       expect(
@@ -1216,6 +1400,51 @@ describe("AppShell", () => {
     expect(screen.getByText("已自动保存 example.py")).toBeVisible();
   });
 
+  it("pauses an already scheduled save only for the composing document and resumes without another edit", async () => {
+    const adapter = new RecordingAutoSaveAdapter();
+    renderShell(<AppShell adapter={adapter} />, {
+      autoSaveMode: "afterDelay",
+      autoSaveDelaySeconds: 1,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
+    fireEvent.click(await screen.findByRole("button", { name: "worker.rs" }));
+    const other = await waitForEditorView(await screen.findByLabelText("代码编辑器"));
+    // Loading the second editor can take longer than the first save delay on
+    // a busy machine. Start both timers before advancing either deadline.
+    const next = screen.getByRole("button", { name: "example.py" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => other.dispatch({ changes: { from: 0, insert: "// first\n" } }));
+      await act(async () => {
+        fireEvent.click(next);
+      });
+      const editor = screen.getByLabelText("代码编辑器");
+      expect(editor).toHaveTextContent("pathlib");
+      const view = EditorView.findFromDOM(editor.querySelector(".cm-editor")!)!;
+      act(() => view.dispatch({ changes: { from: 0, insert: "# second\n" } }));
+      expect(document.querySelectorAll(".tab-rail__dirty")).toHaveLength(2);
+      fireEvent.compositionStart(view.contentDOM);
+      await act(() => vi.advanceTimersByTimeAsync(1350));
+      expect(adapter.saved.map((item) => item.path)).toEqual(["/workspace/worker.rs"]);
+      act(() => view.dispatch({ changes: { from: 0, insert: "细" } }));
+      fireEvent.compositionEnd(view.contentDOM, { data: "细" });
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      fireEvent.compositionStart(view.contentDOM);
+      act(() => view.dispatch({ changes: { from: 1, insert: "jie" } }));
+      await act(() => vi.advanceTimersByTimeAsync(1350));
+      expect(adapter.saved).toHaveLength(1);
+      act(() => view.dispatch({ changes: { from: 1, to: 4, insert: "节" } }));
+      fireEvent.compositionEnd(view.contentDOM, { data: "节" });
+      await act(() => vi.advanceTimersByTimeAsync(999));
+      expect(adapter.saved).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(adapter.saved[1]?.path).toBe("/workspace/example.py");
+      expect(adapter.saved[1]?.content).toMatch(/^细节# second/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("replans a pending auto-save when the configured delay changes", async () => {
     const adapter = new RecordingAutoSaveAdapter();
     renderShell(<AppShell adapter={adapter} />, {
@@ -1231,6 +1460,7 @@ describe("AppShell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /设置/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "文件与保存" }));
     fireEvent.change(screen.getByLabelText("自动保存延迟"), {
       target: { value: "1" },
     });
@@ -1275,32 +1505,38 @@ describe("AppShell", () => {
     const adapter = new CapturingSaveAsAdapter();
     const { container } = renderShell(<AppShell adapter={adapter} />);
 
+    const toolbar = within(container.querySelector<HTMLElement>(".shell-toolbar")!);
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+    await openMainFromTree();
     await screen.findByLabelText("Markdown 可视化编辑器");
     fireEvent.doubleClick(screen.getByTitle("/workspace/main.md"));
     fireEvent.click(screen.getByRole("button", { name: /^other\.md/ }));
     await screen.findByTitle("/workspace/other.md");
 
-    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /打开文件/ }));
+    fireEvent.click(toolbar.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(toolbar.getByRole("menuitem", { name: /打开文件/ }));
     await waitFor(() =>
       expect(
         container.querySelector('.tab-rail__tab[title="/workspace/example.py"]'),
       ).toBeTruthy(),
     );
-    fireEvent.click(screen.getByRole("button", { name: "关闭 example.py" }));
+    fireEvent.click(
+      within(container.querySelector<HTMLElement>(".tab-rail")!).getByRole("button", {
+        name: "关闭 example.py",
+      }),
+    );
     await waitFor(() =>
       expect(
         container.querySelector('.tab-rail__tab[title="/workspace/example.py"]'),
       ).toBeNull(),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "新建文本文件" }));
+    fireEvent.click(toolbar.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新建" }));
+    fireEvent.click(toolbar.getByRole("menuitem", { name: "新建文本文件" }));
     await screen.findByLabelText("代码编辑器");
-    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /另存为/ }));
+    fireEvent.click(toolbar.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(toolbar.getByRole("menuitem", { name: /另存为/ }));
 
     await waitFor(() =>
       expect(adapter.excludedPaths).toEqual(["/workspace/main.md", "/workspace/other.md"]),
@@ -1316,7 +1552,7 @@ describe("AppShell", () => {
 
     expect(
       await screen.findByRole("heading", {
-        name: "把本地文档，当作可以编辑的浏览器。",
+        name: "笔记空间",
       }),
     ).toBeVisible();
     expect(screen.queryByLabelText("代码编辑器")).toBeNull();
@@ -1341,7 +1577,7 @@ describe("AppShell", () => {
     fireEvent.click(screen.getByRole("button", { name: "快速打开 Ctrl+K" }));
     const quickOpen = container.querySelector<HTMLElement>(".quick-open");
     if (!quickOpen) throw new Error("Quick Open was not mounted");
-    fireEvent.click(within(quickOpen).getByRole("button", { name: /worker\.rs/ }));
+    fireEvent.click(within(quickOpen).getByRole("option", { name: /worker\.rs/ }));
     const tabs = screen.getByRole("navigation", { name: "文档标签页" });
     await within(tabs).findByTitle("/workspace/worker.rs");
     expect(container.querySelector(".tab-rail__dirty")).toBeTruthy();
@@ -1414,7 +1650,7 @@ describe("AppShell", () => {
     );
   });
 
-  it.each(["放弃更改并退出", "全部保存并关闭"])(
+  it.each(["放弃更改并退出", "保存并关闭"])(
     "handles hidden history when closing the native app with %s",
     async (action) => {
       const adapter = new NativeAnchorDesktopAdapter();
@@ -1446,7 +1682,7 @@ describe("AppShell", () => {
 
       expect(preventDefault).toHaveBeenCalledOnce();
       await waitFor(() => expect(nativeWindowTestState.destroy).toHaveBeenCalledOnce());
-      if (action === "全部保存并关闭") {
+      if (action === "保存并关闭") {
         expect(save).toHaveBeenCalledWith(
           "/workspace/example.py",
           expect.stringContaining("changed"),
@@ -1551,6 +1787,66 @@ describe("AppShell", () => {
     expect(nativeWindowTestState.close).not.toHaveBeenCalled();
   });
 
+  it("targets the clicked tab for Finder and opens its folder without switching tabs", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const adapter = new NativeAnchorDesktopAdapter();
+    const picker = vi.spyOn(adapter, "pickWorkspace");
+    const list = vi.spyOn(adapter, "listWorkspace");
+    renderShell(<AppShell adapter={adapter} />);
+    fireEvent.click(screen.getByRole("button", { name: "打开文件…" }));
+    const rail = within(screen.getByRole("navigation", { name: "文档标签页" }));
+    const file = await rail.findByTitle("/workspace/example.py");
+    fireEvent.click(rail.getByRole("button", { name: "新建标签页" }));
+    const untitled = await rail.findByRole("button", { current: "page" });
+    expect(untitled).not.toBe(file);
+    fireEvent.contextMenu(untitled);
+    expect(screen.queryByRole("menuitem", { name: /Finder|所在文件夹/ })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    fireEvent.contextMenu(file);
+    fireEvent.click(screen.getByRole("menuitem", { name: "在 Finder 中显示" }));
+    expect(adapter.revealedPaths).toEqual(["/workspace/example.py"]);
+    fireEvent.click(screen.getByRole("tab", { name: "大纲" }));
+    fireEvent.click(screen.getByRole("button", { name: "收起侧栏" }));
+    fireEvent.contextMenu(file);
+    fireEvent.click(screen.getByRole("menuitem", { name: "将所在文件夹打开为工作区" }));
+    expect(await screen.findByRole("button", { name: "main.md" })).toBeVisible();
+    expect(list).toHaveBeenCalledExactlyOnceWith("/workspace");
+    expect(picker).not.toHaveBeenCalled();
+    expect(untitled).toHaveAttribute("aria-current", "page");
+    fireEvent.contextMenu(file);
+    expect(screen.getByRole("menuitem", { name: "在 Finder 中显示" })).toBeEnabled();
+    expect(screen.queryByRole("menuitem", { name: /所在文件夹/ })).toBeNull();
+  });
+
+  it("retries from the empty sidebar and keeps the edited file open in its new workspace", async () => {
+    const adapter = new NativeAnchorDesktopAdapter();
+    const open = vi.spyOn(adapter, "openDocument");
+    vi.spyOn(adapter, "listWorkspace").mockRejectedValueOnce(new Error("missing folder"));
+    renderShell(<AppShell adapter={adapter} />);
+    fireEvent.click(screen.getByRole("button", { name: "打开文件…" }));
+    const editor = await screen.findByLabelText("代码编辑器");
+    const view = await waitForEditorView(editor);
+    act(() => view.dispatch({ changes: { from: 0, insert: "# draft\n" } }));
+    const action = screen.getByRole("button", { name: "将所在文件夹打开为工作区" });
+    expect(action).toHaveAccessibleDescription("/workspace");
+    expect(action).not.toHaveAttribute("title");
+    fireEvent.click(action);
+    expect(await screen.findByText("工作区打开失败：missing folder")).toBeVisible();
+    fireEvent.click(action);
+    const sidebar = within(screen.getByRole("complementary"));
+    expect(
+      await sidebar.findByRole("button", { name: "example.py", current: "page" }),
+    ).toBeVisible();
+    expect(open).toHaveBeenCalledOnce();
+    expect(await waitForEditorView(editor)).toBe(view);
+    expect(view.state.doc.toString()).toMatch(/^# draft/);
+    expect(screen.getByLabelText("未保存")).toBeVisible();
+    expect(
+      JSON.parse(localStorage.getItem(WORKSPACE_HISTORY_STORAGE_KEY)!).activeWorkspacePath,
+    ).toBe("/workspace");
+  });
+
   it("reports when the native reveal action has no saved active file", async () => {
     const adapter = new NativeAnchorDesktopAdapter();
     renderShell(<AppShell adapter={adapter} />);
@@ -1609,6 +1905,10 @@ describe("AppShell", () => {
       ),
     );
     expect(container.querySelector(".tab-rail__dirty")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Enter", ctrlKey: true, shiftKey: true });
+    expect(
+      container.querySelector(".app-shell--focus .status-bar[data-failed]"),
+    ).toHaveTextContent("保存失败：disk full");
   });
 
   it("merges a user-opened workspace into a delayed startup restore", async () => {
@@ -1643,8 +1943,8 @@ describe("AppShell", () => {
     expect(screen.getByRole("button", { name: /user\.json/ })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "切换工作区" }));
-    expect(screen.getByRole("menuitem", { name: /已恢复/ })).toBeVisible();
-    expect(screen.getByRole("menuitem", { name: /用户打开/ })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: /^已恢复/ })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: /^用户打开/ })).toBeVisible();
     expect(screen.queryByRole("menuitem", { name: /已失效/ })).toBeNull();
     await waitFor(() => {
       const stored = JSON.parse(
@@ -1727,6 +2027,58 @@ describe("AppShell", () => {
     30_000,
   );
 
+  it("treats tree mode as a view choice and rolls back failed listings", async () => {
+    const sheet: WorkspaceNode = {
+      name: "现场.pdf",
+      relativePath: "现场.pdf",
+      path: "/workspace/现场.pdf",
+      kind: "office",
+    };
+    class Adapter extends AnchorDesktopAdapter {
+      openWorkspaceAttachment = vi.fn(async () => undefined);
+      calls = 0;
+      fail = true;
+      override async listWorkspace(root = "/workspace", hidden = false, all = false) {
+        expect(root).toBe("/workspace");
+        expect(hidden).toBe(false);
+        this.calls++;
+        if (all && this.fail) throw new Error("listing failed");
+        return all ? [...anchorTree, sheet] : anchorTree;
+      }
+    }
+    const adapter = new Adapter();
+    renderShell(<AppShell adapter={adapter} />);
+    fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
+    const root = await screen.findByRole("button", {
+      name: "折叠工作区 · Anchor fixtures",
+    });
+    const choose = (value: string) => {
+      fireEvent.contextMenu(root);
+      fireEvent.click(screen.getByRole("menuitem", { name: "排序与显示" }));
+      fireEvent.click(screen.getByRole("menuitemradio", { name: value }));
+    };
+    const code = () => screen.queryByRole("button", { name: "example.py" });
+    expect(code()).toBeVisible();
+    choose("仅文档");
+    expect(code()).toBeNull();
+    expect(adapter.calls).toBe(1);
+    choose("全部文件");
+    await act(async () => {});
+    expect(code()).toBeNull();
+    expect(adapter.calls).toBe(2);
+    adapter.fail = false;
+    choose("全部文件");
+    const pdf = await screen.findByRole("button", { name: sheet.name });
+    fireEvent.doubleClick(pdf);
+    expect(adapter.openWorkspaceAttachment).toHaveBeenCalledWith("/workspace", sheet.path);
+    expect(code()).toBeVisible();
+    choose("文档与代码");
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: sheet.name })).toBeNull(),
+    );
+    expect(code()).toBeVisible();
+  }, 30000);
+
   it("does not replace a newly enabled hidden-file tree with an older Save As refresh", async () => {
     const hidden: WorkspaceNode = {
       kind: "markdown",
@@ -1763,6 +2115,7 @@ describe("AppShell", () => {
     await waitFor(() => expect(adapter.pending).toBe(true));
     const root = screen.getByRole("button", { name: "折叠工作区 · Anchor fixtures" });
     fireEvent.contextMenu(root);
+    fireEvent.click(screen.getByRole("menuitem", { name: "排序与显示" }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "显示隐藏文件和文件夹" }));
     expect(await screen.findByRole("button", { name: ".hidden.md" })).toBeVisible();
     await act(async () => {
@@ -1772,6 +2125,7 @@ describe("AppShell", () => {
     expect(screen.getByRole("button", { name: ".hidden.md" })).toBeVisible();
     expect(adapter.requests).toEqual([false, false, true]);
     fireEvent.contextMenu(root);
+    fireEvent.click(screen.getByRole("menuitem", { name: "排序与显示" }));
     expect(
       screen.getByRole("menuitemcheckbox", { name: "显示隐藏文件和文件夹" }),
     ).toHaveAttribute("aria-checked", "true");
@@ -1805,10 +2159,11 @@ describe("AppShell", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /00-阅读导航\.md/ }));
     expect(await screen.findByLabelText("Markdown 可视化编辑器")).toBeVisible();
-    expect(screen.getByRole("button", { name: "可视" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "源码" })).toHaveAttribute(
       "aria-pressed",
-      "true",
+      "false",
     );
+    expect(screen.queryByRole("button", { name: "可视" })).toBeNull();
 
     const visualEditor = await screen.findByLabelText("Markdown 可视化编辑器");
     expect(visualEditor).not.toHaveTextContent("<!--");
@@ -1832,7 +2187,7 @@ describe("AppShell", () => {
   it("opens an inline local code preview as an editable tab in the right editor group", async () => {
     const { container } = renderShell(<AppShell adapter={new AnchorDesktopAdapter()} />);
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+    await openMainFromTree();
     await screen.findByLabelText("Markdown 可视化编辑器");
     const reference = await screen.findByText("example.py:2", {}, { timeout: 5_000 });
 
@@ -1888,7 +2243,7 @@ describe("AppShell", () => {
     const preview = vi.spyOn(adapter, "previewLocalFile");
     const { container } = renderShell(<AppShell adapter={adapter} />);
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+    await openMainFromTree();
     const editor = await screen.findByLabelText("Markdown 可视化编辑器");
     const codes = await Promise.all(
       examples.map((value) => within(editor).findByText(value)),
@@ -1941,7 +2296,7 @@ describe("AppShell", () => {
       .mockRejectedValue(new Error("referenced file does not exist: example.py"));
     const { container } = renderShell(<AppShell adapter={adapter} />);
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+    await openMainFromTree();
     const editor = await screen.findByLabelText("Markdown 可视化编辑器");
     fireEvent.click(await within(editor).findByText("example.py:2"));
     expect(
@@ -1954,7 +2309,7 @@ describe("AppShell", () => {
   it("replaces the right temporary editor tab and navigates to a code target line", async () => {
     const { container } = renderShell(<AppShell adapter={new AnchorDesktopAdapter()} />);
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+    await openMainFromTree();
     await screen.findByLabelText("Markdown 可视化编辑器");
 
     fireEvent.click(await screen.findByText("example.py:2", {}, { timeout: 5_000 }));
@@ -1997,7 +2352,7 @@ describe("AppShell", () => {
     async (mode) => {
       renderShell(<AppShell adapter={new AnchorDesktopAdapter()} />);
       fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-      fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+      await openMainFromTree();
       fireEvent.click(await screen.findByText("example.py:2"));
       fireEvent.click(await screen.findByRole("button", { name: "在右侧打开" }));
       const right = await screen.findByRole("region", { name: "编辑分屏 2" });
@@ -2032,6 +2387,21 @@ describe("AppShell", () => {
       if (mode === "dirty") {
         expect(restored.state.doc.toString().startsWith("# unsaved fixture\n")).toBe(true);
         expect(rail.querySelector(".tab-rail__dirty")).toBeInTheDocument();
+        act(() => expect(undo(restored)).toBe(true));
+        expect(restored.state.doc.toString()).not.toContain("# unsaved fixture");
+        expect(rail.querySelector(".tab-rail__dirty")).toBeNull();
+        fireEvent.click(within(rail).getByTitle("/workspace/worker.rs"));
+        await waitFor(() =>
+          expect(within(rail).getByTitle("/workspace/worker.rs")).toHaveAttribute(
+            "aria-current",
+            "page",
+          ),
+        );
+        fireEvent.click(within(rail).getByTitle("/workspace/example.py"));
+        const again = await waitForEditorView(await screen.findByLabelText("代码编辑器"));
+        act(() => expect(redo(again)).toBe(true));
+        expect(again.state.doc.toString()).toContain("# unsaved fixture");
+        expect(rail.querySelector(".tab-rail__dirty")).toBeInTheDocument();
       }
     },
     30_000,
@@ -2041,7 +2411,7 @@ describe("AppShell", () => {
     const adapter = new AnchorDesktopAdapter();
     renderShell(<AppShell adapter={adapter} />);
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+    await openMainFromTree();
     fireEvent.click(await screen.findByText("example.py:2"));
     fireEvent.click(await screen.findByRole("button", { name: "在右侧打开" }));
     await screen.findByRole("region", { name: "编辑分屏 2" });
@@ -2086,7 +2456,7 @@ describe("AppShell", () => {
       const adapter = new AnchorDesktopAdapter();
       const { container } = renderShell(<AppShell adapter={adapter} />);
       fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-      fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+      await openMainFromTree();
       fireEvent.click(await screen.findByText("example.py:2"));
       fireEvent.click(await screen.findByRole("button", { name: "在右侧打开" }));
       await screen.findByRole("region", { name: "编辑分屏 2" });
@@ -2134,7 +2504,7 @@ describe("AppShell", () => {
     const adapter = new AnchorDesktopAdapter();
     renderShell(<AppShell adapter={adapter} />);
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+    await openMainFromTree();
     fireEvent.click(await screen.findByText("example.py:2"));
     await screen.findByRole("button", { name: "在右侧打开" });
     let release!: () => void;
@@ -2169,7 +2539,7 @@ describe("AppShell", () => {
       const preview = vi.spyOn(adapter, "previewLocalFile").mockReturnValue(blocked);
       renderShell(<AppShell adapter={adapter} />);
       fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-      fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+      await openMainFromTree();
       const reference = await screen.findByText("example.py:2");
       fireEvent.click(reference);
       expect(await screen.findByText("正在读取本地文件…")).toBeVisible();
@@ -2193,7 +2563,7 @@ describe("AppShell", () => {
     const preview = vi.spyOn(adapter, "previewLocalFile");
     renderShell(<AppShell adapter={adapter} />);
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+    await openMainFromTree();
     const reference = await screen.findByText("example.py:2");
     fireEvent.pointerOver(reference);
     fireEvent.keyDown(window, { key: "Escape" });
@@ -2207,7 +2577,7 @@ describe("AppShell", () => {
   it("resizes a code tab using the shared editor-group divider with pointer and keyboard input", async () => {
     const { container } = renderShell(<AppShell adapter={new AnchorDesktopAdapter()} />);
     fireEvent.click(screen.getByRole("button", { name: "打开演示工作区" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^main\.md/ }));
+    await openMainFromTree();
     await screen.findByLabelText("Markdown 可视化编辑器");
     fireEvent.click(await screen.findByText("example.py:2", {}, { timeout: 5_000 }));
     fireEvent.click(await screen.findByRole("button", { name: "在右侧打开" }));

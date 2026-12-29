@@ -88,7 +88,7 @@ describe("ShortcutSettings", () => {
     fireEvent.keyDown(bold, { key: "Tab" });
     expect(bold).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByLabelText("bindings")).toHaveTextContent('"toggleBold":"Mod+B"');
-    const reset = screen.getByRole("button", { name: "Reset to Defaults" });
+    const reset = screen.getByRole("button", { name: "Reset all settings…" });
     reset.focus();
     fireEvent.keyDown(reset, { key: "Tab" });
     expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
@@ -98,7 +98,9 @@ describe("ShortcutSettings", () => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     mount();
     record("Bold", "j");
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Bold" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search formatting actions" }), {
+      target: { value: "Bold" },
+    });
     expect(screen.getByRole("button", { name: "Record shortcut for Bold" })).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Record shortcut for Heading 1" }),
@@ -108,7 +110,7 @@ describe("ShortcutSettings", () => {
       screen.getByRole("button", { name: "Record shortcut for Bold" }),
     ).toHaveTextContent("Ctrl+B");
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
-    fireEvent.change(screen.getByRole("searchbox"), {
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search formatting actions" }), {
       target: { value: "no-such-action" },
     });
     expect(screen.getByText("No formatting actions found.")).toBeVisible();

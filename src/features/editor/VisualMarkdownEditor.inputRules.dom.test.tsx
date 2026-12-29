@@ -82,6 +82,63 @@ function typeText(view: EditorView, text: string) {
   }
 }
 
+it("converts a typed reference only at the closing parenthesis, preserving later text, history and saved targets", async () => {
+  const { view, onChange, unmount } = await renderEditor("正文");
+  selectText(view, "正文");
+  typeText(view, "[章节](./笔记(1).md#标题");
+  expect(view.dom.querySelector("a")).toBeNull();
+  typeText(view, ")后文");
+  expect(view.dom.querySelector("a")).toHaveTextContent(/^章节$/u);
+  expect(view.dom.querySelector("a")).toHaveAttribute("href", "./笔记(1).md#标题");
+  act(() => view.dispatch(closeHistory(view.state.tr)));
+  typeText(view, '![图](img.png "说明")');
+  const saved = onChange.mock.lastCall![0];
+  expect(view.dom.querySelector("img[alt='图']")).toHaveAttribute("title", "说明");
+  act(() => expect(undo(view.state, view.dispatch)).toBe(true));
+  expect(view.dom.querySelector("img")).toBeNull();
+  expect(view.state.doc.textContent).toBe("正文章节后文");
+  act(() => expect(redo(view.state, view.dispatch)).toBe(true));
+  expect(onChange.mock.lastCall![0]).toBe(saved);
+  unmount();
+  const reopened = await renderEditor(saved);
+  expect(reopened.view.dom.querySelector("a")).toHaveAttribute("href", "./笔记(1).md#标题");
+  expect(reopened.view.dom.querySelector("img[alt='图']")).toHaveAttribute("title", "说明");
+});
+
+it("keeps escaped, incomplete and temporary references literal", async () => {
+  const { view } = await renderEditor("");
+  const text = "\\[文字](note.md) ![图](blob:tmp) [link](javascript:abc) [unfinished](";
+  typeText(view, text);
+  expect(view.dom.querySelector("a,img")).toBeNull();
+  expect(view.state.doc.textContent).toBe(text);
+});
+
+it.each(["paragraph", "blockquote"])(
+  "lifts only the current quoted paragraph with %s and undoes once",
+  async (command) => {
+    const { view, onChange } = await renderEditor("> 甲\n>\n> 乙\n>\n> 丙\n");
+    selectText(view, "乙", true);
+    fireEvent(
+      view.dom,
+      new CustomEvent(VISUAL_EDITOR_COMMAND_EVENT, {
+        bubbles: true,
+        cancelable: true,
+        detail: { command },
+      }),
+    );
+    expect(view.dom.querySelectorAll("blockquote")).toHaveLength(2);
+    expect(view.dom.querySelector(":scope > p")).toHaveTextContent("乙");
+    expect(
+      view.state.doc.textBetween(view.state.selection.from, view.state.selection.to),
+    ).toBe("乙");
+    expect(onChange.mock.lastCall![0]).toContain("\n\n乙\n\n");
+    act(() => expect(undo(view.state, view.dispatch)).toBe(true));
+    expect(view.dom.querySelectorAll("blockquote > p")).toHaveLength(3);
+    act(() => expect(redo(view.state, view.dispatch)).toBe(true));
+    expect(view.dom.querySelector(":scope > p")).toHaveTextContent("乙");
+  },
+);
+
 it("opts out of automatic capitalization and correction without changing typed case", async () => {
   const { view } = await renderEditor("");
   expect(view.dom).toHaveAttribute("autocapitalize", "off");

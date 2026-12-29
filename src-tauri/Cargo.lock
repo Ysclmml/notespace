@@ -2212,12 +2212,14 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "notespace"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
+ "aho-corasick",
  "arboard",
  "base64 0.22.1",
  "cap-fs-ext",
  "cap-std",
+ "icu_normalizer",
  "if-addrs",
  "image",
  "mdns-sd",
@@ -2226,16 +2228,20 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
+ "percent-encoding",
  "png 0.18.1",
  "quick-xml",
  "regex",
  "rfd",
+ "rustix",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "trash",
  "ureq",
+ "web_atoms",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -11,6 +11,76 @@ function parseExport(markdown: string, documentPath?: string): Document {
 }
 
 describe("buildHtmlExport", () => {
+  it("colors only plain, unambiguous priority, risk and inspection values", () => {
+    const doc = parseExport(
+      "| 优先级 | 风险 | 检验结果 | 备注 |\n|---|---|---|---|\n| P0 | 高 | 合格 | P0 |\n| **P1** | [中](./a.md) | 不合格项 | NG |",
+    );
+    expect(
+      Array.from(doc.querySelectorAll("td [data-status]"), (el) => [
+        el.textContent,
+        el.getAttribute("data-status"),
+      ]),
+    ).toEqual([
+      ["P0", "blocked"],
+      ["高", "pending"],
+      ["合格", "done"],
+    ]);
+  });
+
+  it("applies progress and callout styling only to plain Markdown markers", () => {
+    const doc = parseExport(
+      "> [!WARNING]\n> 测试\n\n> [!TIP] 不是标记行\n\n| 进度 | 备注 |\n|---:|---|\n|0%|70%|\n|32.5％|a|\n|101%|b|\n|[50%](./a)|c|\n|**20%**|d|",
+    );
+    expect(
+      Array.from(doc.querySelectorAll("td[data-progress]"), (e) =>
+        e.getAttribute("data-progress"),
+      ),
+    ).toEqual(["0%", "32.5%"]);
+    expect(doc.querySelectorAll("blockquote[data-callout]")).toHaveLength(1);
+    expect(doc.querySelector("blockquote")?.getAttribute("data-callout")).toBe("warning");
+  });
+  it("keeps header navigation light without treating prose with links as a menu", () => {
+    const doc = parseExport(
+      "# 工位\n\n[流程](#流程) · [质量](#质量)\n\n# 说明\n\n请看[流程](#流程)和[质量](#质量)。",
+    );
+    expect(doc.querySelectorAll(".prose-links")).toHaveLength(1);
+    expect(doc.querySelector(".prose-links")?.textContent).toBe("流程 · 质量");
+    expect(doc.querySelectorAll("a")).toHaveLength(4);
+  });
+
+  it("keeps aligned text and link semantics in status columns in HTML and print", () => {
+    const markdown = [
+      "| 说明 | 进度 | Status |",
+      "| --- | :---: | ---: |",
+      "| 已完成 | 待验证 | Done |",
+      "| 已阻塞 | [已完成](https://example.com) | `Failed` |",
+      "| 失败 | 已完成联调 | **Passed** |",
+    ].join("\n");
+    for (const pdf of [false, true]) {
+      const page = new DOMParser().parseFromString(
+        buildHtmlExport(markdown, { title: "状态", pdf }),
+        "text/html",
+      );
+      expect(
+        Array.from(page.querySelectorAll("td [data-status]"), (el) => [
+          el.getAttribute("data-status"),
+          el.textContent,
+        ]),
+      ).toEqual([
+        ["pending", "待验证"],
+        ["done", "Done"],
+      ]);
+      expect(page.querySelector(".align-center [data-status]")).toBeTruthy();
+      expect(page.querySelector(".align-right [data-status]")).toBeTruthy();
+      expect(page.querySelector("a")?.textContent).toBe("已完成");
+      expect(page.querySelector("code")?.textContent).toBe("Failed");
+    }
+  });
+  it("exports the body without exposing YAML fields", () => {
+    const document = parseExport("---\nname: internal-only\n---\n# 公开标题\n");
+    expect(document.body.textContent).not.toContain("internal-only");
+    expect(document.querySelector("h1")?.textContent).toBe("公开标题");
+  });
   it("renders dollar and TeX-delimited math as portable script-free MathML", () => {
     const document = parseExport(
       [

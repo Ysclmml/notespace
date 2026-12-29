@@ -30,6 +30,102 @@ function reduce(state: AppState, ...actions: Parameters<typeof appStateReducer>[
 }
 
 describe("P1-STATE-01 navigation state", () => {
+  it("renames a whole subtree across shared dirty tabs and history without touching a sibling prefix", () => {
+    const a = "/docs/a.md",
+      b = "/docs/nested/b.md",
+      other = "/docs-extra/a.md";
+    const view = createViewState({
+      visualScrollTop: 429,
+      visualSelectionFrom: 2,
+      visualSelectionTo: 2,
+    });
+    const initial = reduce(
+      createInitialAppState(),
+      openInNewTab("one", document(a)),
+      editDocument(a, "未保存"),
+      openInCurrent("one", document(b), view),
+      openInNewTab("two", document(a)),
+      openInNewTab("other", document(other)),
+    );
+    const moved = reduce(initial, { type: "workspace/rename", from: "/docs", to: "/教程" });
+    expect(moved.tabs.one?.back.at(-1)).toMatchObject({ path: "/教程/a.md", view });
+    expect(moved.tabs.one?.current.path).toBe("/教程/nested/b.md");
+    expect(moved.sessions[a]).toBeUndefined();
+    expect(moved.sessions[other]).toBe(initial.sessions[other]);
+    expect(moved.navigation.visits.some((v) => v.entry.path.startsWith("/docs/"))).toBe(
+      false,
+    );
+    expect(selectCurrentSession(moved, "two")).toMatchObject({
+      path: "/教程/a.md",
+      dirty: true,
+      text: "未保存",
+    });
+    const renamed = reduce(moved, {
+      type: "workspace/rename",
+      from: "/教程/a.md",
+      to: "/教程/介绍.md",
+      diskRevision: "r2",
+    });
+    const key = initial.sessions[a]?.editorKey;
+    expect(key).toBeDefined();
+    expect(moved.sessions["/教程/a.md"]?.editorKey).toBe(key);
+    expect(renamed.sessions["/教程/介绍.md"]?.editorKey).toBe(key);
+    const reused = reduce(renamed, openInNewTab("fresh", document(a)));
+    expect(reused.sessions[a]?.editorKey).not.toBe(key);
+    const back = reduce(renamed, goBack("one"));
+    expect(selectCurrentSession(back, "one")).toBe(selectCurrentSession(back, "two"));
+    expect(selectCurrentSession(back, "two")).toMatchObject({
+      path: "/教程/介绍.md",
+      diskRevision: "r2",
+      dirty: true,
+      text: "未保存",
+    });
+    expect(
+      reduce(renamed, { type: "workspace/rename", from: "/教程/介绍.md", to: other }),
+    ).toBe(renamed);
+  });
+
+  it("tracks the exact saved snapshot through undo, late writes and Save As", () => {
+    const path = "/docs/a.md",
+      moved = "/docs/b.md";
+    let state = reduce(
+      createInitialAppState(),
+      openInNewTab("a", document(path, "初始")),
+      editDocument(path, "草稿"),
+      editDocument(path, "初始"),
+    );
+    expect(state.sessions[path]?.dirty).toBe(false);
+    state = reduce(
+      state,
+      editDocument(path, "旧写入"),
+      editDocument(path, "新正文"),
+      markDocumentSaved(path, "旧写入", 4, "s1"),
+    );
+    expect(state.sessions[path]?.dirty).toBe(true);
+    state = reduce(state, editDocument(path, "旧写入"));
+    expect(state.sessions[path]?.dirty).toBe(false);
+    const key = state.sessions[path]?.editorKey;
+    state = reduce(
+      state,
+      editDocument(path, "新正文"),
+      relocateDocument(path, document(moved, "旧写入"), "旧写入"),
+    );
+    expect(state.sessions[moved]?.editorKey).toBe(key);
+    expect(state.sessions[moved]?.dirty).toBe(true);
+    expect(reduce(state, editDocument(moved, "旧写入")).sessions[moved]?.dirty).toBe(false);
+  });
+
+  it("keeps unsaved template content dirty after undoing the first edit", () => {
+    const path = "untitled://draft.md";
+    const state = reduce(
+      createInitialAppState(),
+      openInNewTab("a", { ...document(path, "模板"), initialDirty: true }),
+      editDocument(path, "模板+"),
+      editDocument(path, "模板"),
+    );
+    expect(state.sessions[path]?.dirty).toBe(true);
+  });
+
   it("starts an explicitly created empty untitled draft dirty", () => {
     const state = reduce(
       createInitialAppState(),

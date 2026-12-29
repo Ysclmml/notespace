@@ -133,6 +133,7 @@ describe("guarded disk reload", () => {
       dirty: false,
     });
     expect(after.sessions[PATH]!.externalChange).toBeUndefined();
+    expect(after.sessions[PATH]?.editorKey).not.toBe(before.sessions[PATH]?.editorKey);
     expect(after.sessions[OTHER_PATH]).toBe(before.sessions[OTHER_PATH]);
     expect(after.tabs).toBe(before.tabs);
     expect(after.editorGroups).toBe(before.editorGroups);

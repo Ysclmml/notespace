@@ -178,6 +178,18 @@ function pasteScreenshot(
 }
 
 describe("AppShell screenshot paste with real Markdown editors", () => {
+  it("includes a pending native text mutation when Save is pressed in the same turn", async () => {
+    const { adapter, saveDocument, visualView, container } = await setup();
+    const node = visualView.dom.querySelector("p")!.firstChild!;
+    await act(async () => {
+      node.textContent = "确认 " + node.textContent;
+      fireEvent.keyDown(visualView.dom, { key: "s", ctrlKey: true });
+    });
+    await waitFor(() => expect(saveDocument).toHaveBeenCalledTimes(1));
+    expect(adapter.contents.get(NOTE)).toBe("确认 " + ORIGINAL);
+    expect(container.querySelector(".tab-rail__dirty")).toBeNull();
+  });
+
   it("shows a screenshot failure on a dirty visual document and clears it on a successful retry", async () => {
     const { container, adapter, saveImage, saveDocument, visualView } = await setup();
     act(() => visualView.dispatch(visualView.state.tr.insertText("Draft ", 1)));

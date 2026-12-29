@@ -1,3 +1,4 @@
+import { restoreDialogFocus } from "../../app/shell/dialogFocus";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -40,7 +41,7 @@ export function AboutDialog({
     mounted.current = true;
     const returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeRef.current?.focus();
+    closeRef.current?.focus({ preventScroll: true });
 
     const keyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey) {
@@ -71,7 +72,7 @@ export function AboutDialog({
     return () => {
       mounted.current = false;
       window.removeEventListener("keydown", keyDown, true);
-      if (returnFocus?.isConnected) returnFocus.focus();
+      restoreDialogFocus(returnFocus);
     };
   }, []);
 
@@ -127,7 +128,7 @@ export function AboutDialog({
         aria-describedby={descriptionId}
         aria-labelledby={titleId}
         aria-modal="true"
-        className="about-dialog"
+        className="dialog-surface about-dialog"
         ref={dialogRef}
         role="dialog"
       >
@@ -167,7 +168,7 @@ export function AboutDialog({
               <strong>{t("about.currentVersion", { version: APP_VERSION })}</strong>
               <button
                 aria-busy={checking}
-                className="about-dialog__check"
+                className="dialog-button about-dialog__check"
                 disabled={checking}
                 onClick={() => void checkLatest()}
                 type="button"
@@ -208,6 +209,7 @@ export function AboutDialog({
                     })}
                   </span>
                   <button
+                    className="dialog-button"
                     disabled={opening}
                     onClick={() => void openUrl(availableUpdate.releaseUrl)}
                     type="button"
@@ -220,7 +222,7 @@ export function AboutDialog({
           </div>
         </div>
         <footer>
-          <button onClick={onClose} ref={closeRef} type="button">
+          <button className="dialog-button" onClick={onClose} ref={closeRef} type="button">
             {t("common.close")}
           </button>
         </footer>

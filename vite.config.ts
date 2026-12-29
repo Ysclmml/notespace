@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { defineConfig } from "vitest/config";
 
 const tauriDevHost = process.env.TAURI_DEV_HOST;
@@ -17,6 +18,21 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    worker: {
+      plugins: () => [
+        {
+          // Vite otherwise selects the browser decoder, which creates a DOM
+          // element on import. The package shares its worker and default entry.
+          name: "worker-character-references",
+          enforce: "pre",
+          resolveId(id, importer) {
+            if (id === "decode-named-character-reference" && importer) {
+              return createRequire(importer).resolve(id);
+            }
+          },
+        },
+      ],
+    },
     define: {
       __APP_VERSION__: JSON.stringify(packageManifest.version),
       __APP_SURFACE__: JSON.stringify(appSurface),

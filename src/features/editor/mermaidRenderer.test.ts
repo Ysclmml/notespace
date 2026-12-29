@@ -150,12 +150,95 @@ describe("Mermaid rendering", () => {
     for (const call of mermaid.render.mock.calls) expect(call[1]).toBe(diagramSource);
   });
 
+  it("bounds retained diagrams, promotes hits and returns oversized results uncached", async () => {
+    const { renderMermaidSvg, hasMermaidRender } = await import("./mermaidRenderer");
+    mermaid.render.mockResolvedValue({ svg: "<svg/>" });
+    for (let i = 0; i < 48; i++) await renderMermaidSvg(String(i));
+    await renderMermaidSvg("0");
+    await renderMermaidSvg("new");
+    expect(hasMermaidRender("0")).toBe(true);
+    expect(hasMermaidRender("1")).toBe(false);
+    const svg = "x".repeat(128 * 1024);
+    mermaid.render.mockResolvedValueOnce({ svg });
+    await expect(renderMermaidSvg("large")).resolves.toBe(svg);
+    expect(hasMermaidRender("large")).toBe(false);
+  });
+
+  it("budgets aggregate SVG size and ignores evicted completions", async () => {
+    const { renderMermaidSvg, hasMermaidRender, clearMermaidRenderCache } =
+      await import("./mermaidRenderer");
+    const svg = "x".repeat(120 * 1024);
+    let finish!: (result: { svg: string }) => void;
+    mermaid.render.mockResolvedValue({ svg }).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const pending = renderMermaidSvg("layout: old");
+    await vi.waitFor(() => expect(mermaid.render).toHaveBeenCalledOnce());
+    clearMermaidRenderCache();
+    for (let i = 0; i < 8; i++) await renderMermaidSvg("layout: " + i);
+    finish({ svg });
+    await pending;
+    expect(hasMermaidRender("layout: old")).toBe(false);
+    expect(hasMermaidRender("layout: 0")).toBe(true);
+    await renderMermaidSvg("layout: 0");
+    await renderMermaidSvg("layout: 8");
+    expect(hasMermaidRender("layout: 1")).toBe(false);
+    expect(hasMermaidRender("layout: 0")).toBe(true);
+    expect(hasMermaidRender("layout: 8")).toBe(true);
+  });
+
+  it("does not let an old failure evict a newer render of the same diagram", async () => {
+    const { renderMermaidSvg, clearMermaidRenderCache } = await import("./mermaidRenderer");
+    let fail!: (reason: Error) => void;
+    mermaid.render.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    const old = renderMermaidSvg(diagramSource);
+    await vi.waitFor(() => expect(mermaid.render).toHaveBeenCalledOnce());
+    clearMermaidRenderCache();
+    const next = renderMermaidSvg(diagramSource);
+    fail(new Error("old render"));
+    await expect(old).rejects.toThrow("old render");
+    expect(renderMermaidSvg(diagramSource)).toBe(next);
+    await next;
+  });
+
   it("evicts failures so an unchanged block can retry", async () => {
     mermaid.render.mockRejectedValueOnce(new Error("Diagram error"));
     const { renderMermaidSvg } = await import("./mermaidRenderer");
     await expect(renderMermaidSvg(diagramSource)).rejects.toThrow("Diagram error");
     await expect(renderMermaidSvg(diagramSource)).resolves.toContain("工作指令与资料");
     expect(mermaid.render).toHaveBeenCalledTimes(2);
+  });
+
+  it("isolates temporary flowchart styles and releases the host even on failure", async () => {
+    const { renderMermaidSvg } = await import("./mermaidRenderer");
+    const options = { isolateFlowchart: true };
+    let host!: Element;
+    mermaid.render.mockImplementationOnce(
+      async (id: string, _source: string, box: HTMLElement) => {
+        host = (box.getRootNode() as ShadowRoot).host;
+        expect(host.id).toBe("measure-" + id);
+        expect(box.isConnected).toBe(true);
+        throw new Error("parse failure");
+      },
+    );
+    await expect(renderMermaidSvg(diagramSource, options)).rejects.toThrow("parse failure");
+    expect(host.isConnected).toBe(false);
+    await renderMermaidSvg(diagramSource, options);
+    expect(mermaid.render.mock.lastCall?.[2].isConnected).toBe(false);
+    for (const special of [
+      diagramSource + "\nlinkStyle 0 stroke:red",
+      "sequenceDiagram\nA->>B: hi",
+      "%%{init: {}}%%\n" + diagramSource,
+    ]) {
+      await renderMermaidSvg(special, options);
+      expect(mermaid.render.mock.lastCall).toEqual([expect.any(String), special]);
+    }
   });
 
   it("preserves explicitly selected layout engines", async () => {

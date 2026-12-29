@@ -1,0 +1,121 @@
+.workspace-style {
+  box-sizing: border-box;
+  width: min(364px, 94vw);
+  padding: 0;
+  outline: none;
+  background: var(--menu-surface);
+  color: var(--ink-950);
+  border: 1px solid var(--line-200);
+  border-radius: 14px;
+  box-shadow: var(--menu-shadow);
+  font: 14px var(--font-ui);
+}
+.workspace-style[open]:focus-visible {
+  outline: none;
+}
+.workspace-style::backdrop {
+  background: rgb(17 31 46 / 22%);
+}
+.workspace-style section {
+  padding: 20px;
+}
+.workspace-style header,
+.workspace-style footer,
+.workspace-style fieldset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.workspace-style header > svg {
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+.workspace-style strong,
+.workspace-style small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workspace-style strong {
+  font-size: 16px;
+}
+.workspace-style small,
+.workspace-style legend {
+  color: var(--ink-600);
+  font-size: 13px;
+}
+.workspace-style button {
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ink-700);
+  font: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  min-width: 30px;
+  min-height: 32px;
+}
+.workspace-style button:hover {
+  background: var(--surface-hover);
+}
+.workspace-style header button {
+  margin-left: auto;
+}
+.workspace-style fieldset {
+  margin: 18px 0 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.workspace-style legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+.workspace-style fieldset svg {
+  width: 32px;
+  height: 32px;
+}
+.workspace-style fieldset:first-of-type button {
+  width: 48px;
+  height: 44px;
+}
+.workspace-style fieldset:first-of-type button[aria-pressed="true"] {
+  background: var(--surface-selected);
+  box-shadow: inset 0 0 0 1px var(--accent-600);
+}
+.workspace-style fieldset span {
+  display: grid;
+  place-items: center;
+  color: white;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+.workspace-style footer {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-200);
+}
+.workspace-style footer button {
+  padding-inline: 14px;
+}
+.workspace-style footer button:first-child {
+  margin-right: auto;
+  padding-inline: 6px;
+}
+.workspace-style footer button:last-child {
+  background: var(--accent-600);
+  color: white;
+}
+.workspace-style footer button:last-child:hover {
+  background: var(--accent-700);
+}
+.workspace-style button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 1px;
+}

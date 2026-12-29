@@ -10,13 +10,18 @@
 }
 
 .editor-group-header {
+  position: relative;
   grid-row: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
-.editor-group-header .tab-rail {
+/* The header already has its own fixed grid row. Pinning a preview tab
+   or showing its dirty dot must not resize the document grid in WebKit. */
+.editor-group-header > .tab-rail {
+  position: absolute;
+  inset: 0;
   box-sizing: border-box;
   height: 100%;
 }
@@ -86,7 +91,7 @@
   display: grid;
   place-items: center;
   color: var(--surface-selected-ink);
-  background: rgb(217 228 255 / 68%);
+  background: color-mix(in srgb, var(--surface-selected) 68%, transparent);
   font-size: 14px;
   pointer-events: none;
 }

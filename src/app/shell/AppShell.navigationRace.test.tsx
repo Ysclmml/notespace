@@ -330,7 +330,7 @@ describe("AppShell asynchronous navigation across editor groups", () => {
     fireEvent.click(within(panel(1)).getByRole("button", { name: "Slow link" }));
     await waitFor(() => expect(adapter.pending).toBeDefined());
     fireEvent.click(within(rail()).getByRole("button", { name: "关闭 source.md" }));
-    await screen.findByRole("heading", { name: "把本地文档，当作可以编辑的浏览器。" });
+    await screen.findByRole("heading", { name: "笔记空间" });
     await act(async () => adapter.pending?.());
 
     expect(

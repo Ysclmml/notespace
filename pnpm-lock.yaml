@@ -4,6 +4,35 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@codemirror/view@6.43.9':
+    hash: d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540
+    path: patches/@codemirror__view@6.43.9.patch
+  '@milkdown/components@7.22.1':
+    hash: 40dc5f6115bdd08ab9dc0d73eec44cc53f493cd5b833de022965279555ccba1d
+    path: patches/@milkdown__components@7.22.1.patch
+  '@milkdown/ctx@7.22.1':
+    hash: 6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93
+    path: patches/@milkdown__ctx@7.22.1.patch
+  mermaid@11.17.2:
+    hash: 02e7f74379df066bba2f7d11f3680f83dbcfd96ce5c0077c0b1f97c7d9bffbdd
+    path: patches/mermaid@11.17.2.patch
+  prosemirror-history@1.5.0:
+    hash: cd922139f13f1983c8a89a40c44cedd0ac896033a36ad1fd79250fbef24d2e88
+    path: patches/prosemirror-history@1.5.0.patch
+  prosemirror-model@1.25.11:
+    hash: 8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0
+    path: patches/prosemirror-model@1.25.11.patch
+  prosemirror-view@1.42.3:
+    hash: f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20
+    path: patches/prosemirror-view@1.42.3.patch
+  react-dom@19.1.0:
+    hash: 1f15729282be12bb7268ba48587b0e1a882982187ce81b8752dee618127b5922
+    path: patches/react-dom@19.1.0.patch
+  style-mod@4.1.3:
+    hash: 3b3a1cacfdc0d5393ecd464bb1967e0872e3af6364bad5ffeb062cf795c037d8
+    path: patches/style-mod@4.1.3.patch
+
 importers:
 
   .:
@@ -13,10 +42,10 @@ importers:
         version: 6.5.2
       '@milkdown/crepe':
         specifier: 7.22.1
-        version: 7.22.1(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(typescript@5.9.3)
+        version: 7.22.1(prosemirror-model@1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0))(prosemirror-state@1.4.4)(prosemirror-view@1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20))(typescript@5.9.3)
       '@milkdown/kit':
         specifier: 7.22.1
-        version: 7.22.1(@codemirror/language@6.12.4)(@codemirror/state@6.7.1)(@codemirror/view@6.43.9)(typescript@5.9.3)
+        version: 7.22.1(@codemirror/language@6.12.4)(@codemirror/state@6.7.1)(@codemirror/view@6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540))(typescript@5.9.3)
       '@tauri-apps/api':
         specifier: 2.11.1
         version: 2.11.1
@@ -26,15 +55,30 @@ importers:
       katex:
         specifier: 0.18.4
         version: 0.18.4
+      markdown-table:
+        specifier: 3.0.4
+        version: 3.0.4
       mermaid:
-        specifier: ^11.17.2
-        version: 11.17.2
+        specifier: 11.17.2
+        version: 11.17.2(patch_hash=02e7f74379df066bba2f7d11f3680f83dbcfd96ce5c0077c0b1f97c7d9bffbdd)
+      micromark:
+        specifier: 4.0.2
+        version: 4.0.2
+      micromark-extension-gfm:
+        specifier: 3.0.0
+        version: 3.0.0
+      micromark-extension-math:
+        specifier: 3.1.0
+        version: 3.1.0
+      micromark-util-decode-string:
+        specifier: 2.0.1
+        version: 2.0.1
       react:
         specifier: 19.1.0
         version: 19.1.0
       react-dom:
         specifier: 19.1.0
-        version: 19.1.0(react@19.1.0)
+        version: 19.1.0(patch_hash=1f15729282be12bb7268ba48587b0e1a882982187ce81b8752dee618127b5922)(react@19.1.0)
       remark-gfm:
         specifier: 4.0.1
         version: 4.0.1
@@ -62,7 +106,7 @@ importers:
         version: 6.7.1
       '@codemirror/view':
         specifier: 6.43.9
-        version: 6.43.9
+        version: 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@eslint/js':
         specifier: 9.39.5
         version: 9.39.5
@@ -77,7 +121,7 @@ importers:
         version: 6.10.0(@testing-library/dom@10.4.1)
       '@testing-library/react':
         specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.1.6(@types/react@19.1.8))(@types/react@19.1.8)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
+        version: 16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.1.6(@types/react@19.1.8))(@types/react@19.1.8)(react-dom@19.1.0(patch_hash=1f15729282be12bb7268ba48587b0e1a882982187ce81b8752dee618127b5922)(react@19.1.0))(react@19.1.0)
       '@types/node':
         specifier: 24.13.3
         version: 24.13.3
@@ -2789,14 +2833,14 @@ snapshots:
     dependencies:
       '@codemirror/language': 6.12.4
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@lezer/common': 1.5.2
 
   '@codemirror/commands@6.11.0':
     dependencies:
       '@codemirror/language': 6.12.4
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@lezer/common': 1.5.2
 
   '@codemirror/lang-angular@0.1.4':
@@ -2836,7 +2880,7 @@ snapshots:
       '@codemirror/lang-javascript': 6.2.5
       '@codemirror/language': 6.12.4
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@lezer/common': 1.5.2
       '@lezer/css': 1.3.6
       '@lezer/html': 1.3.13
@@ -2852,7 +2896,7 @@ snapshots:
       '@codemirror/language': 6.12.4
       '@codemirror/lint': 6.9.7
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@lezer/common': 1.5.2
       '@lezer/javascript': 1.5.4
 
@@ -2862,7 +2906,7 @@ snapshots:
       '@codemirror/lang-html': 6.4.12
       '@codemirror/language': 6.12.4
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@lezer/common': 1.5.2
       '@lezer/highlight': 1.2.3
       '@lezer/lr': 1.4.10
@@ -2886,7 +2930,7 @@ snapshots:
       '@codemirror/lang-html': 6.4.12
       '@codemirror/language': 6.12.4
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@lezer/common': 1.5.2
       '@lezer/highlight': 1.2.3
       '@lezer/lr': 1.4.10
@@ -2897,7 +2941,7 @@ snapshots:
       '@codemirror/lang-html': 6.4.12
       '@codemirror/language': 6.12.4
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@lezer/common': 1.5.2
       '@lezer/markdown': 1.7.2
 
@@ -2960,7 +3004,7 @@ snapshots:
       '@codemirror/autocomplete': 6.20.3
       '@codemirror/language': 6.12.4
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@lezer/common': 1.5.2
       '@lezer/xml': 1.0.6
 
@@ -3003,11 +3047,11 @@ snapshots:
   '@codemirror/language@6.12.4':
     dependencies:
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@lezer/common': 1.5.2
       '@lezer/highlight': 1.2.3
       '@lezer/lr': 1.4.10
-      style-mod: 4.1.3
+      style-mod: 4.1.3(patch_hash=3b3a1cacfdc0d5393ecd464bb1967e0872e3af6364bad5ffeb062cf795c037d8)
 
   '@codemirror/legacy-modes@6.5.3':
     dependencies:
@@ -3016,13 +3060,13 @@ snapshots:
   '@codemirror/lint@6.9.7':
     dependencies:
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       crelt: 1.0.7
 
   '@codemirror/search@6.7.1':
     dependencies:
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       crelt: 1.0.7
 
   '@codemirror/state@6.7.1':
@@ -3033,14 +3077,14 @@ snapshots:
     dependencies:
       '@codemirror/language': 6.12.4
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@lezer/highlight': 1.2.3
 
-  '@codemirror/view@6.43.9':
+  '@codemirror/view@6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)':
     dependencies:
       '@codemirror/state': 6.7.1
       crelt: 1.0.7
-      style-mod: 4.1.3
+      style-mod: 4.1.3(patch_hash=3b3a1cacfdc0d5393ecd464bb1967e0872e3af6364bad5ffeb062cf795c037d8)
       w3c-keyname: 2.2.8
 
   '@csstools/color-helpers@5.1.0': {}
@@ -3340,14 +3384,14 @@ snapshots:
     dependencies:
       '@chevrotain/types': 11.1.2
 
-  '@milkdown/components@7.22.1(@codemirror/language@6.12.4)(@codemirror/state@6.7.1)(@codemirror/view@6.43.9)(typescript@5.9.3)':
+  '@milkdown/components@7.22.1(patch_hash=40dc5f6115bdd08ab9dc0d73eec44cc53f493cd5b833de022965279555ccba1d)(@codemirror/language@6.12.4)(@codemirror/state@6.7.1)(@codemirror/view@6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540))(typescript@5.9.3)':
     dependencies:
       '@codemirror/language': 6.12.4
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
       '@floating-ui/dom': 1.8.0
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/exception': 7.22.1
       '@milkdown/plugin-diff': 7.22.1
       '@milkdown/plugin-tooltip': 7.22.1
@@ -3369,7 +3413,7 @@ snapshots:
 
   '@milkdown/core@7.22.1':
     dependencies:
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/exception': 7.22.1
       '@milkdown/prose': 7.22.1
       '@milkdown/transformer': 7.22.1
@@ -3379,22 +3423,22 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@milkdown/crepe@7.22.1(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(typescript@5.9.3)':
+  '@milkdown/crepe@7.22.1(prosemirror-model@1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0))(prosemirror-state@1.4.4)(prosemirror-view@1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20))(typescript@5.9.3)':
     dependencies:
       '@codemirror/commands': 6.11.0
       '@codemirror/language': 6.12.4
       '@codemirror/language-data': 6.5.2
       '@codemirror/state': 6.7.1
       '@codemirror/theme-one-dark': 6.1.3
-      '@codemirror/view': 6.43.9
-      '@milkdown/kit': 7.22.1(@codemirror/language@6.12.4)(@codemirror/state@6.7.1)(@codemirror/view@6.43.9)(typescript@5.9.3)
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
+      '@milkdown/kit': 7.22.1(@codemirror/language@6.12.4)(@codemirror/state@6.7.1)(@codemirror/view@6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540))(typescript@5.9.3)
       '@types/lodash-es': 4.17.12
       clsx: 2.1.1
       codemirror: 6.0.2
       dompurify: 3.4.14
       katex: 0.18.4
       lodash-es: 4.18.1
-      prosemirror-virtual-cursor: 0.4.2(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)
+      prosemirror-virtual-cursor: 0.4.2(prosemirror-model@1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0))(prosemirror-state@1.4.4)(prosemirror-view@1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20))
       remark-math: 6.0.0
       unist-util-visit: 5.1.0
       vue: 3.5.42(typescript@5.9.3)
@@ -3405,17 +3449,17 @@ snapshots:
       - supports-color
       - typescript
 
-  '@milkdown/ctx@7.22.1':
+  '@milkdown/ctx@7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)':
     dependencies:
       '@milkdown/exception': 7.22.1
 
   '@milkdown/exception@7.22.1': {}
 
-  '@milkdown/kit@7.22.1(@codemirror/language@6.12.4)(@codemirror/state@6.7.1)(@codemirror/view@6.43.9)(typescript@5.9.3)':
+  '@milkdown/kit@7.22.1(@codemirror/language@6.12.4)(@codemirror/state@6.7.1)(@codemirror/view@6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540))(typescript@5.9.3)':
     dependencies:
-      '@milkdown/components': 7.22.1(@codemirror/language@6.12.4)(@codemirror/state@6.7.1)(@codemirror/view@6.43.9)(typescript@5.9.3)
+      '@milkdown/components': 7.22.1(patch_hash=40dc5f6115bdd08ab9dc0d73eec44cc53f493cd5b833de022965279555ccba1d)(@codemirror/language@6.12.4)(@codemirror/state@6.7.1)(@codemirror/view@6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540))(typescript@5.9.3)
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/exception': 7.22.1
       '@milkdown/plugin-block': 7.22.1
       '@milkdown/plugin-clipboard': 7.22.1
@@ -3445,7 +3489,7 @@ snapshots:
     dependencies:
       '@floating-ui/dom': 1.8.0
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/prose': 7.22.1
       '@milkdown/utils': 7.22.1
       '@types/lodash-es': 4.17.12
@@ -3456,7 +3500,7 @@ snapshots:
   '@milkdown/plugin-clipboard@7.22.1':
     dependencies:
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/prose': 7.22.1
       '@milkdown/utils': 7.22.1
     transitivePeerDependencies:
@@ -3464,7 +3508,7 @@ snapshots:
 
   '@milkdown/plugin-cursor@7.22.1':
     dependencies:
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/prose': 7.22.1
       '@milkdown/utils': 7.22.1
       prosemirror-drop-indicator: 0.1.4
@@ -3474,7 +3518,7 @@ snapshots:
   '@milkdown/plugin-diff@7.22.1':
     dependencies:
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/prose': 7.22.1
       '@milkdown/transformer': 7.22.1
       '@milkdown/utils': 7.22.1
@@ -3484,7 +3528,7 @@ snapshots:
   '@milkdown/plugin-history@7.22.1':
     dependencies:
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/prose': 7.22.1
       '@milkdown/utils': 7.22.1
     transitivePeerDependencies:
@@ -3492,7 +3536,7 @@ snapshots:
 
   '@milkdown/plugin-indent@7.22.1':
     dependencies:
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/prose': 7.22.1
       '@milkdown/utils': 7.22.1
     transitivePeerDependencies:
@@ -3501,7 +3545,7 @@ snapshots:
   '@milkdown/plugin-listener@7.22.1':
     dependencies:
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/prose': 7.22.1
       '@types/lodash-es': 4.17.12
       lodash-es: 4.18.1
@@ -3511,7 +3555,7 @@ snapshots:
   '@milkdown/plugin-slash@7.22.1':
     dependencies:
       '@floating-ui/dom': 1.8.0
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/prose': 7.22.1
       '@milkdown/utils': 7.22.1
       '@types/lodash-es': 4.17.12
@@ -3522,7 +3566,7 @@ snapshots:
   '@milkdown/plugin-streaming@7.22.1':
     dependencies:
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/plugin-diff': 7.22.1
       '@milkdown/prose': 7.22.1
       '@milkdown/utils': 7.22.1
@@ -3532,7 +3576,7 @@ snapshots:
   '@milkdown/plugin-tooltip@7.22.1':
     dependencies:
       '@floating-ui/dom': 1.8.0
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/prose': 7.22.1
       '@milkdown/utils': 7.22.1
       '@types/lodash-es': 4.17.12
@@ -3542,7 +3586,7 @@ snapshots:
 
   '@milkdown/plugin-trailing@7.22.1':
     dependencies:
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/prose': 7.22.1
       '@milkdown/utils': 7.22.1
     transitivePeerDependencies:
@@ -3551,7 +3595,7 @@ snapshots:
   '@milkdown/plugin-upload@7.22.1':
     dependencies:
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/exception': 7.22.1
       '@milkdown/prose': 7.22.1
       '@milkdown/utils': 7.22.1
@@ -3561,7 +3605,7 @@ snapshots:
   '@milkdown/preset-commonmark@7.22.1':
     dependencies:
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/exception': 7.22.1
       '@milkdown/prose': 7.22.1
       '@milkdown/transformer': 7.22.1
@@ -3575,7 +3619,7 @@ snapshots:
   '@milkdown/preset-gfm@7.22.1':
     dependencies:
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/exception': 7.22.1
       '@milkdown/preset-commonmark': 7.22.1
       '@milkdown/prose': 7.22.1
@@ -3593,15 +3637,15 @@ snapshots:
       prosemirror-commands: 1.7.2
       prosemirror-dropcursor: 1.8.3
       prosemirror-gapcursor: 1.4.1
-      prosemirror-history: 1.5.0
+      prosemirror-history: 1.5.0(patch_hash=cd922139f13f1983c8a89a40c44cedd0ac896033a36ad1fd79250fbef24d2e88)
       prosemirror-inputrules: 1.5.1
       prosemirror-keymap: 1.2.3
-      prosemirror-model: 1.25.11
+      prosemirror-model: 1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0)
       prosemirror-schema-list: 1.5.1
       prosemirror-state: 1.4.4
       prosemirror-tables: 1.8.5
       prosemirror-transform: 1.12.0
-      prosemirror-view: 1.42.3
+      prosemirror-view: 1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20)
 
   '@milkdown/transformer@7.22.1':
     dependencies:
@@ -3615,7 +3659,7 @@ snapshots:
   '@milkdown/utils@7.22.1':
     dependencies:
       '@milkdown/core': 7.22.1
-      '@milkdown/ctx': 7.22.1
+      '@milkdown/ctx': 7.22.1(patch_hash=6b3cefcac24be1acbb430951d261eda1069833a8bdbc30978029980cbc71dd93)
       '@milkdown/exception': 7.22.1
       '@milkdown/prose': 7.22.1
       '@milkdown/transformer': 7.22.1
@@ -3779,12 +3823,12 @@ snapshots:
       picocolors: 1.1.1
       redent: 3.0.0
 
-  '@testing-library/react@16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.1.6(@types/react@19.1.8))(@types/react@19.1.8)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)':
+  '@testing-library/react@16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.1.6(@types/react@19.1.8))(@types/react@19.1.8)(react-dom@19.1.0(patch_hash=1f15729282be12bb7268ba48587b0e1a882982187ce81b8752dee618127b5922)(react@19.1.0))(react@19.1.0)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@testing-library/dom': 10.4.1
       react: 19.1.0
-      react-dom: 19.1.0(react@19.1.0)
+      react-dom: 19.1.0(patch_hash=1f15729282be12bb7268ba48587b0e1a882982187ce81b8752dee618127b5922)(react@19.1.0)
     optionalDependencies:
       '@types/react': 19.1.8
       '@types/react-dom': 19.1.6(@types/react@19.1.8)
@@ -4278,7 +4322,7 @@ snapshots:
       '@codemirror/lint': 6.9.7
       '@codemirror/search': 6.7.1
       '@codemirror/state': 6.7.1
-      '@codemirror/view': 6.43.9
+      '@codemirror/view': 6.43.9(patch_hash=d4bf6c748a6b789b8a077be4416a5e78af598057e63ef5beef9663c15485c540)
 
   color-convert@2.0.1:
     dependencies:
@@ -5002,7 +5046,7 @@ snapshots:
     dependencies:
       '@types/mdast': 4.0.4
 
-  mermaid@11.17.2:
+  mermaid@11.17.2(patch_hash=02e7f74379df066bba2f7d11f3680f83dbcfd96ce5c0077c0b1f97c7d9bffbdd):
     dependencies:
       '@braintree/sanitize-url': 7.1.2
       '@iconify/utils': 3.1.4
@@ -5322,35 +5366,35 @@ snapshots:
 
   prosemirror-commands@1.7.2:
     dependencies:
-      prosemirror-model: 1.25.11
+      prosemirror-model: 1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0)
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.12.0
 
   prosemirror-drop-indicator@0.1.4:
     dependencies:
       '@ocavue/utils': 1.7.0
-      prosemirror-model: 1.25.11
+      prosemirror-model: 1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0)
       prosemirror-state: 1.4.4
-      prosemirror-view: 1.42.3
+      prosemirror-view: 1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20)
 
   prosemirror-dropcursor@1.8.3:
     dependencies:
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.12.0
-      prosemirror-view: 1.42.3
+      prosemirror-view: 1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20)
 
   prosemirror-gapcursor@1.4.1:
     dependencies:
       prosemirror-keymap: 1.2.3
-      prosemirror-model: 1.25.11
+      prosemirror-model: 1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0)
       prosemirror-state: 1.4.4
-      prosemirror-view: 1.42.3
+      prosemirror-view: 1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20)
 
-  prosemirror-history@1.5.0:
+  prosemirror-history@1.5.0(patch_hash=cd922139f13f1983c8a89a40c44cedd0ac896033a36ad1fd79250fbef24d2e88):
     dependencies:
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.12.0
-      prosemirror-view: 1.42.3
+      prosemirror-view: 1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20)
       rope-sequence: 1.3.4
 
   prosemirror-inputrules@1.5.1:
@@ -5363,54 +5407,54 @@ snapshots:
       prosemirror-state: 1.4.4
       w3c-keyname: 2.2.8
 
-  prosemirror-model@1.25.11:
+  prosemirror-model@1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0):
     dependencies:
       orderedmap: 2.1.1
 
   prosemirror-safari-ime-span@1.0.2:
     dependencies:
       prosemirror-state: 1.4.4
-      prosemirror-view: 1.42.3
+      prosemirror-view: 1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20)
 
   prosemirror-schema-list@1.5.1:
     dependencies:
-      prosemirror-model: 1.25.11
+      prosemirror-model: 1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0)
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.12.0
 
   prosemirror-state@1.4.4:
     dependencies:
-      prosemirror-model: 1.25.11
+      prosemirror-model: 1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0)
       prosemirror-transform: 1.12.0
-      prosemirror-view: 1.42.3
+      prosemirror-view: 1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20)
 
   prosemirror-tables@1.8.5:
     dependencies:
       prosemirror-keymap: 1.2.3
-      prosemirror-model: 1.25.11
+      prosemirror-model: 1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0)
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.12.0
-      prosemirror-view: 1.42.3
+      prosemirror-view: 1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20)
 
   prosemirror-transform@1.12.0:
     dependencies:
-      prosemirror-model: 1.25.11
+      prosemirror-model: 1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0)
 
-  prosemirror-view@1.42.3:
+  prosemirror-view@1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20):
     dependencies:
-      prosemirror-model: 1.25.11
+      prosemirror-model: 1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0)
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.12.0
 
-  prosemirror-virtual-cursor@0.4.2(prosemirror-model@1.25.11)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3):
+  prosemirror-virtual-cursor@0.4.2(prosemirror-model@1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0))(prosemirror-state@1.4.4)(prosemirror-view@1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20)):
     optionalDependencies:
-      prosemirror-model: 1.25.11
+      prosemirror-model: 1.25.11(patch_hash=8e6b16dde1a56bb70b6e52e93f0945faccd53e42e16c52c1a53bcb670de1fdc0)
       prosemirror-state: 1.4.4
-      prosemirror-view: 1.42.3
+      prosemirror-view: 1.42.3(patch_hash=f1f8f73077e0f10cd72a8b9e1f6cffb4aba5912e7393359d17d1fa2330de5f20)
 
   punycode@2.3.1: {}
 
-  react-dom@19.1.0(react@19.1.0):
+  react-dom@19.1.0(patch_hash=1f15729282be12bb7268ba48587b0e1a882982187ce81b8752dee618127b5922)(react@19.1.0):
     dependencies:
       react: 19.1.0
       scheduler: 0.26.0
@@ -5563,7 +5607,7 @@ snapshots:
     dependencies:
       js-tokens: 9.0.1
 
-  style-mod@4.1.3: {}
+  style-mod@4.1.3(patch_hash=3b3a1cacfdc0d5393ecd464bb1967e0872e3af6364bad5ffeb062cf795c037d8): {}
 
   stylis@4.4.0: {}
 

@@ -1,0 +1,30 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -9612,7 +9612,10 @@
+         caretColor: "transparent !important",
+         "& :focus": {
+             caretColor: "initial !important",
+-            "&::selection, & ::selection": {
++            // WebKit invalidates unrelated contenteditable trees for :focus ::selection.
++            // The code widget host and its direct children keep their native selection.
++            [browser.safari && browser.mac && !browser.ios
++                ? "&::selection, & > *::selection" : "&::selection, & ::selection"]: {
+                 backgroundColor: "Highlight !important"
+             }
+         }
+diff --git a/dist/index.cjs b/dist/index.cjs
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -9617,7 +9617,10 @@
+         caretColor: "transparent !important",
+         "& :focus": {
+             caretColor: "initial !important",
+-            "&::selection, & ::selection": {
++            // WebKit invalidates unrelated contenteditable trees for :focus ::selection.
++            // The code widget host and its direct children keep their native selection.
++            [browser.safari && browser.mac && !browser.ios
++                ? "&::selection, & > *::selection" : "&::selection, & ::selection"]: {
+                 backgroundColor: "Highlight !important"
+             }
+         }

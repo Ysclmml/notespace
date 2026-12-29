@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { undo } from "@codemirror/commands";
+import { redo, undo } from "@codemirror/commands";
 import { language as codeMirrorLanguage } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { useState } from "react";
@@ -11,6 +11,33 @@ import { CodeFilePreview } from "./CodeFilePreview";
 beforeAll(() => installCodeMirrorDomMeasurementStubs());
 
 describe("CodeFilePreview", () => {
+  it("keeps edits through rename but isolates a replacement on the old path", () => {
+    const editor = (path: string, editorKey: number, content: string) => (
+      <CodeFilePreview
+        path={path}
+        instanceId="same"
+        editorKey={editorKey}
+        content={content}
+        editable
+        language="text"
+      />
+    );
+    const { container, rerender } = render(editor("/old/a.txt", 1, "a"));
+    const current = () =>
+      EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+    const view = current();
+    act(() => view.dispatch({ changes: { from: 0, insert: "x" } }));
+    rerender(editor("/new/b.txt", 1, "xa"));
+    expect(current()).toBe(view);
+    act(() => expect(undo(view)).toBe(true));
+    expect(view.state.doc.toString()).toBe("a");
+    act(() => expect(redo(view)).toBe(true));
+    expect(view.state.doc.toString()).toBe("xa");
+    rerender(editor("/old/a.txt", 2, "new"));
+    expect(current()).not.toBe(view);
+    act(() => expect(undo(current())).toBe(false));
+  });
+
   it("restores independent code-tab snapshots and rebuilds only for a different instance", async () => {
     const onViewChange = vi.fn();
     const props = {
@@ -91,6 +118,53 @@ describe("CodeFilePreview", () => {
 
     expect(view.state.selection.main.from).toBe(19);
     expect(view.scrollDOM.scrollTop).toBe(275);
+  });
+
+  it("moves the target and cursor together before the next paint, superseding an older restore", async () => {
+    const renderLine = (targetLine: number) => (
+      <CodeFilePreview
+        editable
+        path="/tmp/worker.rs"
+        content={"first\nsecond\nthird"}
+        language="text"
+        targetLine={targetLine}
+      />
+    );
+    const { container, rerender } = render(renderLine(1));
+    const view = EditorView.findFromDOM(
+      container.querySelector<HTMLElement>(".cm-editor")!,
+    )!;
+    const dispatch = vi.spyOn(view, "dispatch");
+    rerender(renderLine(3));
+    expect(screen.getByText("第 3 行")).toBeVisible();
+    expect(container.querySelector(".code-file-preview__target-line")).toHaveTextContent(
+      "third",
+    );
+    expect(view.state.selection.main.from).toBe(13);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    await act(
+      async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("locates CRLF targets in CodeMirror coordinates", () => {
+    const { container } = render(
+      <CodeFilePreview
+        path="/tmp/windows.txt"
+        content={"a\r\nb\r\nc"}
+        language="text"
+        targetLine={3}
+      />,
+    );
+    const view = EditorView.findFromDOM(
+      container.querySelector<HTMLElement>(".cm-editor")!,
+    )!;
+    expect(view.state.doc.toString()).toBe("a\nb\nc");
+    expect(view.state.selection.main.from).toBe(4);
+    expect(container.querySelector(".code-file-preview__target-line")).toHaveTextContent(
+      "c",
+    );
   });
 
   it("maps passive code changes without feedback, stolen focus, or extra Undo entries", async () => {
@@ -361,11 +435,11 @@ describe("CodeFilePreview", () => {
       const activeGutter = container.querySelector<HTMLElement>(".cm-activeLineGutter");
       expect(activeLine).toBeTruthy();
       expect(activeGutter).toBeTruthy();
-      expect(getComputedStyle(selection).backgroundColor).toBe("rgb(184, 207, 248)");
-      expect(getComputedStyle(activeLine!).backgroundColor).toBe(
-        "rgba(65, 105, 180, 0.12)",
+      expect(getComputedStyle(selection).backgroundColor).toBe("var(--selection)");
+      expect(getComputedStyle(activeLine!).backgroundColor).toBe("var(--code-active-line)");
+      expect(getComputedStyle(activeGutter!).backgroundColor).toBe(
+        "var(--code-active-gutter)",
       );
-      expect(getComputedStyle(activeGutter!).backgroundColor).toBe("rgb(219, 229, 245)");
       expect(getComputedStyle(selection).backgroundColor).not.toBe(
         getComputedStyle(activeLine!).backgroundColor,
       );
@@ -527,4 +601,30 @@ describe("CodeFilePreview", () => {
     fireEvent.click(screen.getByRole("button", { name: "关闭右侧预览" }));
     expect(onClose).toHaveBeenCalledOnce();
   });
+});
+
+it("swaps a pair of code positions only on request, mapping the pin through edits", () => {
+  const onChange = vi.fn();
+  const { container } = render(
+    <CodeFilePreview
+      path="/test/a.py"
+      content={"a\nb\nc"}
+      editable
+      language="python"
+      onChange={onChange}
+    />,
+  );
+  const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+  fireEvent.click(screen.getByText("标记行"));
+  act(() =>
+    view.dispatch({ changes: { from: 0, insert: "x\n" }, selection: { anchor: 6 } }),
+  );
+  expect(view.state.selection.main.head).toBe(6);
+  fireEvent.click(screen.getByText("↔ L2"));
+  expect(view.state.selection.main.head).toBe(2);
+  fireEvent.click(screen.getByText("↔ L4"));
+  expect(view.state.selection.main.head).toBe(6);
+  expect(onChange).toHaveBeenCalledOnce();
+  act(() => expect(undo(view)).toBe(true));
+  expect(view.state.doc.toString()).toBe("a\nb\nc");
 });

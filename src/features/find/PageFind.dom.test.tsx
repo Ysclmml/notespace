@@ -26,12 +26,12 @@ afterAll(async () => {
   await new Promise((resolve) => window.setTimeout(resolve, 3_100));
 });
 
-function expectReservedFindRow(container: HTMLElement) {
+function expectFloatingFindBar(container: HTMLElement) {
   const anchor = container.querySelector<HTMLElement>(".page-find-anchor")!;
   const bar = container.querySelector<HTMLElement>(".page-find")!;
-  expect(getComputedStyle(anchor).position).toBe("relative");
-  expect(getComputedStyle(anchor).flexShrink).toBe("0");
-  expect(parseFloat(getComputedStyle(anchor).minHeight)).toBeGreaterThanOrEqual(60);
+  expect(getComputedStyle(anchor).position).toBe("absolute");
+  expect(getComputedStyle(anchor).pointerEvents).toBe("none");
+  expect(getComputedStyle(bar).pointerEvents).toBe("auto");
   expect(getComputedStyle(bar).position).toBe("relative");
 }
 
@@ -99,7 +99,8 @@ describe("current-page find surfaces", () => {
       rerender(renderEditor(1));
       const input = getByRole("textbox", { name: "当前页查找" });
       expect(input).toHaveFocus();
-      expectReservedFindRow(container);
+      expect(container.querySelector(".page-find__count")).toBeEmptyDOMElement();
+      expectFloatingFindBar(container);
       if (surface === "source") {
         const source = container.querySelector<HTMLElement>(".markdown-editor")!;
         const host = container.querySelector<HTMLElement>(".markdown-editor__source-host")!;
@@ -109,7 +110,7 @@ describe("current-page find surfaces", () => {
       } else {
         const code = container.querySelector<HTMLElement>(".code-file-preview")!;
         const row = container.querySelector<HTMLElement>(".code-file-preview__find")!;
-        expect(getComputedStyle(code).gridTemplateRows).toBe("46px auto minmax(0, 1fr)");
+        expect(getComputedStyle(code).gridTemplateRows).toBe("46px minmax(0, 1fr)");
         expect(getComputedStyle(row).position).not.toBe("absolute");
       }
       expect(onFindRequestConsumed).toHaveBeenCalledExactlyOnceWith(1);
@@ -191,7 +192,7 @@ describe("current-page find surfaces", () => {
     });
     const original = view.state.doc;
     const input = within(first).getByRole("textbox", { name: "当前页查找" });
-    expectReservedFindRow(first);
+    expectFloatingFindBar(first);
     const frame = first.querySelector<HTMLElement>(".visual-markdown-editor-frame")!;
     const scroller = first.querySelector<HTMLElement>(".visual-markdown-editor")!;
     expect(scroller.querySelector(".page-find-anchor")).toBeNull();
@@ -215,7 +216,14 @@ describe("current-page find surfaces", () => {
     expect(view.state.doc.eq(original)).toBe(true);
     expect(onChange).not.toHaveBeenCalled();
     expect(undoVisual(view.state, view.dispatch)).toBe(false);
+    scroller.scrollTop = 330;
+    const focus = view.focus.bind(view);
+    vi.spyOn(view, "focus").mockImplementationOnce(() => {
+      focus();
+      scroller.scrollTop = 0;
+    });
     fireEvent.keyDown(input, { key: "Escape" });
+    expect(scroller.scrollTop).toBe(330);
     expect(frame.querySelector(".page-find-anchor")).toBeNull();
     expect(first.querySelector(".page-find-match")).toBeNull();
     expect(code.state.field(codeFindDecorations).size).toBe(0);

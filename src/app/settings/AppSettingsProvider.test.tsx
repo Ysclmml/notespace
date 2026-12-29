@@ -4,7 +4,12 @@ import { describe, expect, it } from "vitest";
 
 import { AppSettingsProvider } from "./AppSettingsProvider";
 import { DEFAULT_APP_SETTINGS } from "./model";
-import { APP_SETTINGS_STORAGE_KEY, type SettingsStorage } from "./storage";
+import {
+  APP_SETTINGS_STORAGE_KEY,
+  loadAppSettings,
+  saveAppSettings,
+  type SettingsStorage,
+} from "./storage";
 import { useAppSettings } from "./useAppSettings";
 
 class MemoryStorage implements SettingsStorage {
@@ -79,6 +84,21 @@ function SettingsProbe() {
 }
 
 describe("AppSettingsProvider", () => {
+  it("widens the legacy default once and keeps an explicitly reselected width", () => {
+    const storage = new MemoryStorage();
+    for (const contentWidth of [850, 920, 1320]) {
+      storage.setItem(
+        APP_SETTINGS_STORAGE_KEY,
+        JSON.stringify({ contentWidth, theme: "dark" }),
+      );
+      expect(loadAppSettings(storage)).toMatchObject({
+        contentWidth: contentWidth === 920 ? 1080 : contentWidth,
+        theme: "dark",
+      });
+    }
+    saveAppSettings({ ...DEFAULT_APP_SETTINGS, contentWidth: 920 }, storage);
+    expect(loadAppSettings(storage).contentWidth).toBe(920);
+  });
   it("loads, updates, persists and resets settings", async () => {
     const storage = new MemoryStorage();
     storage.values.set(

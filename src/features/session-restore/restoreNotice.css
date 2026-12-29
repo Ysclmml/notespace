@@ -1,17 +1,17 @@
 .restore-notice {
   flex: none;
   min-width: 0;
-  border-bottom: 1px solid #dbc99f;
-  padding: 10px 16px;
-  background: #fff8e9;
-  color: #624814;
+  border-bottom: 1px solid var(--warning-line);
+  padding: 6px 16px;
+  background: var(--warning-surface);
+  color: var(--warning-ink);
   font-size: 13px;
   line-height: 1.5;
 }
 
 .restore-notice__header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
 }
 
@@ -25,27 +25,26 @@
   overflow-wrap: anywhere;
 }
 
-.restore-notice button {
-  border: 1px solid #d3bd8c;
+.restore-notice__header button {
+  border: 1px solid var(--warning-line);
   border-radius: 5px;
   padding: 3px 8px;
-  background: #fffdf8;
+  background: var(--paper-1);
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
 
-.restore-notice button:hover:not(:disabled) {
-  background: #f3e5c6;
+.restore-notice__header button:hover:not(:disabled) {
+  background: var(--warning-hover);
 }
 
-.restore-notice button:focus-visible,
-.restore-notice summary:focus-visible {
+.restore-notice__header button:focus-visible {
   outline: 2px solid var(--accent-500, #4665e5);
   outline-offset: 2px;
 }
 
-.restore-notice button:disabled {
+.restore-notice__header button:disabled {
   opacity: 0.6;
   cursor: default;
 }
@@ -61,21 +60,19 @@
   line-height: 1;
 }
 
-.restore-notice__details summary {
-  width: fit-content;
-  max-width: 100%;
-  margin-top: 4px;
-  border-radius: 3px;
-  cursor: pointer;
+.restore-review {
+  --dialog-width: 650px;
 }
-
 .restore-notice__body {
-  max-height: min(34vh, 300px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 8px 3px 3px;
+  min-width: 0;
 }
-
+.restore-review .dialog-button {
+  min-height: 30px;
+  padding: 4px 9px;
+}
+.restore-notice__review {
+  flex: none;
+}
 .restore-notice__body p {
   margin: 0 0 8px;
   overflow-wrap: anywhere;
@@ -83,6 +80,7 @@
 
 .restore-notice__help {
   font-size: 12px;
+  color: var(--ink-600);
 }
 
 .restore-notice__entries {
@@ -96,10 +94,10 @@
 .restore-notice__entries li {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   gap: 6px 16px;
   min-width: 0;
-  border-top: 1px solid #e9dcbf;
+  border-top: 1px solid var(--line-200);
   padding-top: 8px;
 }
 
@@ -128,7 +126,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 6px 8px;
 }
 
 .restore-notice__choose {

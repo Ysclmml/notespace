@@ -1,6 +1,7 @@
 import mermaid from "mermaid";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { diagramForDisplay } from "./diagramAppearance";
 import { clearMermaidRenderCache, renderMermaidSvg } from "./mermaidRenderer";
 
 const sequence = `sequenceDiagram
@@ -41,13 +42,13 @@ function actorStyles(markup: string): string {
 
 async function expectDefaultColors() {
   const styles = actorStyles(await renderMermaidSvg(sequence));
-  expect(styles).toContain("fill:#eef3ff;");
-  expect(styles).toContain("stroke:#7895df;");
+  expect(styles).toContain("fill:#edf4ff;");
+  expect(styles).toContain("stroke:#7293bf;");
   expect(mermaid.mermaidAPI.getConfig()).toMatchObject({
     theme: "base",
     themeVariables: {
-      actorTextColor: "#263143",
-      signalTextColor: "#263143",
+      actorTextColor: "#1c4273",
+      signalTextColor: "#1c4273",
     },
   });
 }
@@ -55,6 +56,21 @@ async function expectDefaultColors() {
 describe("Mermaid diagram colors", () => {
   it("renders the application's pale blue palette for an unstyled sequence", async () => {
     await expectDefaultColors();
+  });
+
+  it("themes sequence annotations and lifelines without altering the cached export", async () => {
+    const source = sequence + "\nactivate B\nNote over B: 处理中\ndeactivate B";
+    const original = await renderMermaidSvg(source);
+    const displayed = diagramForDisplay(source, original);
+    expect(displayed).toContain('data-paper="adaptive"');
+    expect(displayed).toContain("var(--diagram-node, #edf4ff)");
+    expect(displayed).toContain("var(--diagram-activation, #f6f7f9)");
+    expect(displayed).toContain("var(--diagram-note, #fff5ad)");
+    expect(displayed).toContain("var(--diagram-note-text, #333)");
+    expect(displayed).toContain("var(--diagram-border, #7293bf)");
+    expect(displayed).toContain("var(--diagram-text, #1c4273)");
+    expect(original).not.toContain("var(--diagram");
+    expect(await renderMermaidSvg(source)).toBe(original);
   });
 
   it.each([
@@ -85,7 +101,10 @@ describe("Mermaid diagram colors", () => {
       stroke: "#996600",
     },
   ])("preserves $name without changing the next diagram", async (example) => {
-    const styles = actorStyles(await renderMermaidSvg(example.prefix + sequence));
+    const source = example.prefix + sequence;
+    const svg = await renderMermaidSvg(source);
+    expect(diagramForDisplay(source, svg)).toBe(svg);
+    const styles = actorStyles(svg);
     expect(styles).toContain(`fill:${example.fill};`);
     if (example.stroke) expect(styles).toContain(`stroke:${example.stroke};`);
     expect(mermaid.mermaidAPI.getConfig().theme).toBe(example.theme);

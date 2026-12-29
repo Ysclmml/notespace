@@ -1,5 +1,10 @@
 import { renderMermaidSvg } from "../editor/mermaidRenderer";
-import { buildHtmlExport, type HtmlExportOptions } from "./buildHtmlExport";
+import {
+  buildHtmlExport,
+  buildCollection,
+  type ExportChapter,
+  type HtmlExportOptions,
+} from "./buildHtmlExport";
 
 export interface ExportImage {
   readonly id: string;
@@ -130,12 +135,13 @@ export function staticMermaidSvg(markup: string, index: number): string {
 /** Uses the latest supplied Markdown, not editor DOM, saved text, or viewport. */
 export async function prepareShareableHtml(
   content: string,
-  options: Pick<HtmlExportOptions, "title" | "documentPath">,
+  options: Pick<HtmlExportOptions, "title" | "documentPath" | "pdf">,
+  extras?: readonly ExportChapter[],
 ): Promise<ShareableHtmlExport> {
   const images: ExportImage[] = [];
   const sourceIds = new Map<string, string>();
   const diagrams: { source: string; token: string }[] = [];
-  let html = buildHtmlExport(content, {
+  const shared: HtmlExportOptions = {
     ...options,
     portable: true,
     imageSource(source, original) {
@@ -163,8 +169,13 @@ export async function prepareShareableHtml(
       diagrams.push({ source, token });
       return token;
     },
-  });
+  };
+  let html = extras?.length
+    ? buildCollection([{ content, ...options }, ...extras], shared)
+    : buildHtmlExport(content, shared);
   let preparedBytes = new TextEncoder().encode(html).byteLength;
+  if (preparedBytes > MAX_PREPARED_BYTES)
+    throw exportError("htmlExportTooLarge", "Export exceeds 80 MiB.");
   const started = Date.now();
   for (const [index, diagram] of diagrams.entries()) {
     let timer: ReturnType<typeof setTimeout> | undefined;

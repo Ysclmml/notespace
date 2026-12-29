@@ -11,11 +11,61 @@ import {
 } from "./model";
 
 describe("normalizeAppSettings", () => {
+  it("upgrades old outline and diagram preferences safely", () => {
+    expect(normalizeAppSettings({ diagramStyle: "other" })).toMatchObject({
+      outlineDepth: 4,
+      diagramStyle: "engineering",
+    });
+    expect(normalizeAppSettings({ diagramStyle: "sketch", outlineDepth: 5 })).toMatchObject(
+      { outlineDepth: 5, diagramStyle: "sketch" },
+    );
+    expect(normalizeAppSettings({ outlineDepth: 12 }).outlineDepth).toBe(6);
+  });
+  it("migrates old typography without dropping existing sizes and rejects unknown choices", () => {
+    expect(normalizeAppSettings({ editorFontSize: 21, contentWidth: 850 })).toEqual({
+      ...DEFAULT_APP_SETTINGS,
+      editorFontSize: 21,
+      contentWidth: 850,
+    });
+    expect(
+      normalizeAppSettings({
+        theme: "auto",
+        proseFont: [],
+        lineSpacing: "1",
+        paragraphSpacing: false,
+      }),
+    ).toEqual(DEFAULT_APP_SETTINGS);
+    for (const theme of ["light", "paper", "dark", "system"]) {
+      expect(normalizeAppSettings({ theme }).theme).toBe(theme);
+    }
+  });
   it("shows favorites by default and preserves an explicit hidden preference", () => {
+    expect(DEFAULT_APP_SETTINGS.showNotebookCovers).toBe(false);
+    expect(normalizeAppSettings({ showNotebookCovers: true }).showNotebookCovers).toBe(
+      true,
+    );
+    expect(normalizeAppSettings({ showNotebookCovers: "true" }).showNotebookCovers).toBe(
+      false,
+    );
     expect(DEFAULT_APP_SETTINGS.showFavorites).toBe(true);
     expect(normalizeAppSettings(undefined).showFavorites).toBe(true);
     expect(normalizeAppSettings({ showFavorites: false }).showFavorites).toBe(false);
     expect(normalizeAppSettings({ showFavorites: "hidden" }).showFavorites).toBe(true);
+  });
+
+  it("keeps the local notebook choices independent of the shelf switch and theme", () => {
+    expect(
+      normalizeAppSettings({ notebookMark: "moon", coverStyle: "cloth", theme: "dark" }),
+    ).toMatchObject({
+      notebookMark: "moon",
+      coverStyle: "cloth",
+      theme: "dark",
+      showNotebookCovers: false,
+    });
+    expect(normalizeAppSettings({ notebookMark: "other", coverStyle: [] })).toMatchObject({
+      notebookMark: "orbit",
+      coverStyle: "gallery",
+    });
   });
 
   it("checks for updates on startup by default and preserves an explicit opt-out", () => {

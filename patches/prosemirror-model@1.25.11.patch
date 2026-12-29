@@ -1,0 +1,44 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -217,6 +217,6 @@
+     eq(other) {
+-        if (this.content.length != other.content.length)
++        if (this.size != other.size || this.content.length != other.content.length)
+             return false;
+         for (let i = 0; i < this.content.length; i++)
+-            if (!this.content[i].eq(other.content[i]))
++            if (this.content[i] !== other.content[i] && !this.content[i].eq(other.content[i]))
+                 return false;
+@@ -291,2 +291,10 @@
+             throw new RangeError(`Position ${pos} outside of fragment (${this})`);
++        // Long fragments already know their total size. At the tail, walk
++        // back to the same half-open child boundary as the forward scan.
++        if (this.content.length > 1000 && pos > this.size / 2) {
++            for (var j = this.content.length - 1, start = this.size; j >= 0; j--) {
++                start -= this.content[j].nodeSize;
++                if (start <= pos) return retIndex(j, start);
++            }
++        }
+         for (let i = 0, curPos = 0;; i++) {
+diff --git a/dist/index.cjs b/dist/index.cjs
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -209,4 +209,4 @@
+     value: function eq(other) {
+-      if (this.content.length != other.content.length) return false;
+-      for (var i = 0; i < this.content.length; i++) if (!this.content[i].eq(other.content[i])) return false;
++      if (this.size != other.size || this.content.length != other.content.length) return false;
++      for (var i = 0; i < this.content.length; i++) if (this.content[i] !== other.content[i] && !this.content[i].eq(other.content[i])) return false;
+       return true;
+@@ -268,2 +268,10 @@
+       if (pos > this.size || pos < 0) throw new RangeError("Position ".concat(pos, " outside of fragment (").concat(this, ")"));
++      // Long fragments already know their total size. At the tail, walk
++      // back to the same half-open child boundary as the forward scan.
++      if (this.content.length > 1000 && pos > this.size / 2) {
++          for (var j = this.content.length - 1, start = this.size; j >= 0; j--) {
++              start -= this.content[j].nodeSize;
++              if (start <= pos) return retIndex(j, start);
++          }
++      }
+       for (var i = 0, curPos = 0;; i++) {

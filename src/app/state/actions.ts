@@ -1,5 +1,6 @@
 import type {
   DocumentExternalChange,
+  DocumentSession,
   DocumentId,
   EditorGroupId,
   OpenDocument,
@@ -8,6 +9,8 @@ import type {
 } from "./model";
 
 export type AppStateAction =
+  | { type: "workspace/scope"; root: string | null; roots: readonly string[] }
+  | { type: "workspace/rename"; from: string; to: string; diskRevision?: string }
   | {
       type: "tab/open-current";
       tabId: TabId;
@@ -73,8 +76,15 @@ export type AppStateAction =
       focus: boolean;
     }
   | { type: "session/restore"; state: import("./model").AppState }
+  | { type: "session/add-layout"; state: import("./model").AppState; prefix: string }
+  | { type: "session/recover"; state: import("./model").AppState }
   | { type: "document/discard"; documentIds: readonly DocumentId[] }
-  | { type: "document/edit"; documentId: DocumentId; text: string }
+  | {
+      type: "document/edit";
+      documentId: DocumentId;
+      text: string;
+      linkEdits?: DocumentSession["linkEdits"];
+    }
   | {
       type: "document/external-change";
       documentId: DocumentId;
@@ -87,6 +97,7 @@ export type AppStateAction =
       expectedText: string;
       expectedRevision?: string;
       allowDirty: boolean;
+      linkEdits?: DocumentSession["linkEdits"];
     }
   | {
       type: "document/mark-saved";

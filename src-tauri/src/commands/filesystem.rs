@@ -9,6 +9,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::Emitter;
 
+#[cfg(target_os = "macos")]
+mod startup;
+
 const DEBOUNCE: Duration = Duration::from_millis(150);
 const MAX_PENDING_PATHS: usize = 256;
 const MAX_WORKSPACE_ROOTS: usize = 32;
@@ -232,7 +235,11 @@ fn is_ignored_name(name: &std::ffi::OsStr) -> bool {
             | "dist"
             | "build"
             | "__pycache__"
-    ) || (name.starts_with('.') && name.contains(".markdown-workspace-") && name.ends_with(".tmp"))
+    ) || is_save_temp(&name)
+}
+
+pub(super) fn is_save_temp(name: &str) -> bool {
+    name.starts_with('.') && name.contains(".markdown-workspace-") && name.ends_with(".tmp")
 }
 
 fn has_symlink_parent(root: &Path, path: &Path) -> bool {
@@ -250,6 +257,14 @@ struct PendingChanges {
 }
 
 impl PendingChanges {
+    fn insert(&mut self, path: PathBuf) {
+        if self.paths.len() >= MAX_PENDING_PATHS {
+            self.full_refresh = true;
+        } else {
+            self.paths.insert(path);
+        }
+    }
+
     fn record(&mut self, event: notify::Result<Event>, scope: &WatchScope) -> bool {
         let event = match event {
             Ok(event) => event,
@@ -272,11 +287,7 @@ impl PendingChanges {
         }
         for path in event.paths {
             if scope.accepts(&path) {
-                if self.paths.len() >= MAX_PENDING_PATHS {
-                    self.full_refresh = true;
-                    break;
-                }
-                self.paths.insert(path);
+                self.insert(path);
             }
         }
         self.full_refresh || !self.paths.is_empty()
@@ -331,23 +342,48 @@ impl Subscription {
             }
         })
         .map_err(|error| BackendError::new("watchFailed", error.to_string()))?;
+        // Register all targets in one FSEventStream, without tearing it
+        // down and restarting it for each standalone parent directory.
+        let mut paths = watcher.paths_mut();
         for (path, mode) in scope.watch_targets() {
-            // Missing roots/parents may reappear; the next replacement re-evaluates them.
-            if !path.is_dir() {
-                continue;
+            if path.is_dir() {
+                paths
+                    .add(&path, mode)
+                    .map_err(|error| BackendError::new("watchFailed", error.to_string()))?;
             }
-            watcher
-                .watch(&path, mode)
-                .map_err(|error| BackendError::new("watchFailed", error.to_string()))?;
         }
+        paths
+            .commit()
+            .map_err(|error| BackendError::new("watchFailed", error.to_string()))?;
+        #[cfg(target_os = "macos")]
+        let mut startup = Some(startup::StartupCheck::new(&scope));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_stop = stop.clone();
         let worker = thread::spawn(move || {
-            while receiver.recv().is_ok() {
+            loop {
+                #[cfg(target_os = "macos")]
+                let interval = startup.as_ref().and_then(|check| check.interval());
+                #[cfg(not(target_os = "macos"))]
+                let interval: Option<Duration> = None;
+                let notified = match interval {
+                    Some(wait) => match receiver.recv_timeout(wait) {
+                        Ok(()) => true,
+                        Err(mpsc::RecvTimeoutError::Timeout) => false,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    },
+                    None => {
+                        #[cfg(target_os = "macos")]
+                        drop(startup.take());
+                        if receiver.recv().is_err() {
+                            break;
+                        }
+                        true
+                    }
+                };
                 if worker_stop.load(std::sync::atomic::Ordering::Acquire) {
                     break;
                 }
-                let deadline = Instant::now() + DEBOUNCE;
+                let deadline = Instant::now() + if notified { DEBOUNCE } else { Duration::ZERO };
                 while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
                     if receiver.recv_timeout(remaining).is_err() {
                         break;
@@ -359,10 +395,16 @@ impl Subscription {
                 if worker_stop.load(std::sync::atomic::Ordering::Acquire) {
                     break;
                 }
-                let paths = pending
+                // Never hold the callback lock while reading metadata or emitting.
+                let mut batch = pending
                     .lock()
-                    .map(|mut pending| pending.drain(&scope))
+                    .map(|mut pending| std::mem::take(&mut *pending))
                     .unwrap_or_default();
+                #[cfg(target_os = "macos")]
+                if let Some(check) = &mut startup {
+                    check.supplement(&scope, &mut batch);
+                }
+                let paths = batch.drain(&scope);
                 for batch in paths.chunks(MAX_PENDING_PATHS) {
                     if worker_stop.load(std::sync::atomic::Ordering::Acquire) {
                         return;
@@ -398,8 +440,8 @@ pub async fn watch_filesystem(
         let mut subscription = state
             .lock()
             .map_err(|_| BackendError::new("watchFailed", "watch state unavailable"))?;
-        subscription.take();
         if scope.roots.is_empty() && scope.documents.is_empty() {
+            subscription.take();
             return Ok(());
         }
         *subscription = Some(Subscription::start(scope, move |changes| {

@@ -8,10 +8,16 @@ export function installWrappingLinkEditor(root: HTMLElement, label: string): () 
     HTMLInputElement,
     { area: HTMLTextAreaElement; dispose: () => void }
   >();
+  let dialog: Element | undefined;
   const update = () => {
-    for (const input of root.querySelectorAll<HTMLInputElement>(
-      ".milkdown-link-edit input.input-area",
-    )) {
+    for (const [input, field] of fields) {
+      if (!dialog?.contains(input)) {
+        field.dispose();
+        fields.delete(input);
+      }
+    }
+    if (!dialog) return;
+    for (const input of dialog.querySelectorAll<HTMLInputElement>("input.input-area")) {
       let field = fields.get(input);
       if (!field) {
         const area = document.createElement("textarea");
@@ -75,14 +81,27 @@ export function installWrappingLinkEditor(root: HTMLElement, label: string): () 
       if (field.area.placeholder !== label) field.area.placeholder = label;
     }
   };
-  const observer = new MutationObserver(update);
-  observer.observe(root, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["data-show", "value"],
-  });
-  update();
+  // Crepe mounts the link dialog next to ProseMirror. Observe the two mount
+  // points directly so math and code redraws never enqueue link-field work.
+  const observer = new MutationObserver(bindDialog);
+  function bindDialog() {
+    observer.disconnect();
+    observer.observe(root, { childList: true });
+    const shell = Array.from(root.children).find((el) => el.classList.contains("milkdown"));
+    if (shell) observer.observe(shell, { childList: true });
+    dialog =
+      shell &&
+      Array.from(shell.children).find((el) => el.classList.contains("milkdown-link-edit"));
+    if (dialog)
+      observer.observe(dialog, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-show", "value"],
+      });
+    update();
+  }
+  bindDialog();
   return () => {
     observer.disconnect();
     for (const field of fields.values()) field.dispose();

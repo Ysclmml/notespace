@@ -1,0 +1,98 @@
+diff --git a/cjs/react-dom-client.development.js b/cjs/react-dom-client.development.js
+--- a/cjs/react-dom-client.development.js
++++ b/cjs/react-dom-client.development.js
+@@ -12483,6 +12483,18 @@
+             var selection =
+               JSCompiler_temp.getSelection && JSCompiler_temp.getSelection();
+             if (selection && 0 !== selection.rangeCount) {
++              // The long-note editor owns this subtree independently of React.
++              if (root.getAttribute("data-notespace-selection") === "dom" &&
++                  selection.rangeCount === 1 && selection.setBaseAndExtent &&
++                  root.contains(selection.anchorNode) && root.contains(selection.focusNode)) {
++                var savedRange = selection.getRangeAt(0).cloneRange();
++                JSCompiler_temp = {
++                  domRange: savedRange,
++                  backwards: selection.anchorNode === savedRange.endContainer &&
++                    selection.anchorOffset === savedRange.endOffset
++                };
++                break a;
++              }
+               JSCompiler_temp = selection.anchorNode;
+               var anchorOffset = selection.anchorOffset,
+                 focusNode = selection.focusNode;
+@@ -15441,4 +15453,5 @@
+               if (
+                 null !== priorSelectionRange &&
++                !priorSelectionRange.domRange &&
+                 hasSelectionCapabilities(priorFocusedElem)
+               ) {
+@@ -15514,3 +15527,18 @@
+-              "function" === typeof priorFocusedElem.focus &&
+-                priorFocusedElem.focus();
++              if (priorSelectionRange && priorSelectionRange.domRange) {
++                priorFocusedElem.focus({ preventScroll: true });
++                var saved = priorSelectionRange.domRange;
++                var backwards = priorSelectionRange.backwards;
++                var current = priorFocusedElem.ownerDocument.getSelection();
++                if (current && priorFocusedElem.contains(saved.startContainer) &&
++                    priorFocusedElem.contains(saved.endContainer)) {
++                  current.setBaseAndExtent(
++                    backwards ? saved.endContainer : saved.startContainer,
++                    backwards ? saved.endOffset : saved.startOffset,
++                    backwards ? saved.startContainer : saved.endContainer,
++                    backwards ? saved.startOffset : saved.endOffset
++                  );
++                }
++              } else if ("function" === typeof priorFocusedElem.focus) {
++                priorFocusedElem.focus();
++              }
+               for (
+diff --git a/cjs/react-dom-client.production.js b/cjs/react-dom-client.production.js
+--- a/cjs/react-dom-client.production.js
++++ b/cjs/react-dom-client.production.js
+@@ -8567,6 +8567,18 @@
+         var selection =
+           JSCompiler_temp.getSelection && JSCompiler_temp.getSelection();
+         if (selection && 0 !== selection.rangeCount) {
++          // The long-note editor owns this subtree independently of React.
++          if (root.getAttribute("data-notespace-selection") === "dom" &&
++              selection.rangeCount === 1 && selection.setBaseAndExtent &&
++              root.contains(selection.anchorNode) && root.contains(selection.focusNode)) {
++            var savedRange = selection.getRangeAt(0).cloneRange();
++            JSCompiler_temp = {
++              domRange: savedRange,
++              backwards: selection.anchorNode === savedRange.endContainer &&
++                selection.anchorOffset === savedRange.endOffset
++            };
++            break a;
++          }
+           JSCompiler_temp = selection.anchorNode;
+           var anchorOffset = selection.anchorOffset,
+             focusNode = selection.focusNode;
+@@ -11102,4 +11114,5 @@
+           if (
+             null !== priorSelectionRange &&
++            !priorSelectionRange.domRange &&
+             hasSelectionCapabilities(priorFocusedElem)
+           ) {
+@@ -11172,3 +11185,18 @@
+-          "function" === typeof priorFocusedElem.focus &&
+-            priorFocusedElem.focus();
++          if (priorSelectionRange && priorSelectionRange.domRange) {
++            priorFocusedElem.focus({ preventScroll: true });
++            var saved = priorSelectionRange.domRange;
++            var backwards = priorSelectionRange.backwards;
++            var current = priorFocusedElem.ownerDocument.getSelection();
++            if (current && priorFocusedElem.contains(saved.startContainer) &&
++                priorFocusedElem.contains(saved.endContainer)) {
++              current.setBaseAndExtent(
++                backwards ? saved.endContainer : saved.startContainer,
++                backwards ? saved.endOffset : saved.startOffset,
++                backwards ? saved.startContainer : saved.endContainer,
++                backwards ? saved.startOffset : saved.endOffset
++              );
++            }
++          } else if ("function" === typeof priorFocusedElem.focus) {
++            priorFocusedElem.focus();
++          }
+           for (

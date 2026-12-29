@@ -10,6 +10,13 @@ import type {
   EditableDocumentResult,
 } from "../../infrastructure/tauri/desktopAdapter";
 
+import {
+  findMovedDocuments,
+  moveIdentity,
+  validIdentity,
+  type RestoreTree,
+} from "./relocation";
+
 export const SESSION_SNAPSHOT_STORAGE_KEY = "markdown-workspace.session.v1";
 export const MAX_SESSION_GROUPS = 8;
 export const MAX_SESSION_TABS = 100;
@@ -22,6 +29,7 @@ const MAX_VIEW_OFFSET = 1_000_000_000;
 export type SavedTabView = Omit<ViewState, "anchor">;
 
 export interface SavedSessionTab {
+  readonly identity?: string;
   readonly path: string;
   readonly preview: boolean;
   readonly view: SavedTabView;
@@ -50,6 +58,7 @@ export interface SessionSnapshotOptions {
 export interface ReopenedSession {
   readonly state: AppState;
   readonly skippedPaths: readonly string[];
+  readonly relocated: ReadonlyMap<string, string>;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -126,7 +135,13 @@ export function normalizeSessionSnapshot(value: unknown): SessionSnapshot | null
       if (group.activeTabIndex === tabIndex) activeTabIndex = tabs.length;
       const preview: boolean = tab.preview === true && !hasPreview;
       hasPreview ||= preview;
-      tabs.push({ path: tab.path, preview, view: savedView(tab.view) });
+      const identity = validIdentity(tab.identity);
+      tabs.push({
+        path: tab.path,
+        preview,
+        view: savedView(tab.view),
+        ...(identity ? { identity } : {}),
+      });
       tabCount += 1;
     }
     const keepEmpty = group.keepEmpty === true && group.tabs.length === 0;
@@ -168,6 +183,7 @@ export function buildSessionSnapshot(
         if (!tab || !session) return null;
         return {
           path: session.path,
+          identity: moveIdentity(session.diskRevision),
           preview: tab.preview && !session.dirty,
           view: savedView(tab.current.view),
         };
@@ -209,8 +225,9 @@ export function saveSessionSnapshot(
 /** Reopen each path once. Never recover cached text, dirty drafts, or history. */
 export async function reopenSessionSnapshot(
   snapshot: SessionSnapshot,
-  adapter: Pick<DesktopAdapter, "openDocument">,
+  adapter: Pick<DesktopAdapter, "openDocument" | "inspectDocuments">,
   shouldContinue: () => boolean = () => true,
+  tree?: RestoreTree,
 ): Promise<ReopenedSession | null> {
   const normalized = normalizeSessionSnapshot(snapshot);
   if (!normalized || !shouldContinue()) return null;
@@ -236,10 +253,35 @@ export async function reopenSessionSnapshot(
     }
   }
 
+  const relocated = new Map<string, string>();
+  if (tree && skippedPaths.length) {
+    const moved = await findMovedDocuments(
+      normalized,
+      skippedPaths,
+      adapter,
+      tree,
+      shouldContinue,
+    );
+    if (!shouldContinue()) return null;
+    for (const [old, file] of moved) {
+      documents.set(old, file);
+      relocated.set(old, file.path);
+    }
+  }
+  return {
+    state: restoredState(normalized, documents),
+    skippedPaths: skippedPaths.filter((path) => !relocated.has(path)),
+    relocated,
+  };
+}
+
+export function restoredState(
+  normalized: SessionSnapshot,
+  documents: ReadonlyMap<string, EditableDocumentResult>,
+) {
   const state = createInitialAppState();
   const groups: AppState["editorGroups"] = [];
   let activeGroupId: string | undefined;
-  let nextTabId = 0;
   for (const [groupIndex, savedGroup] of normalized.groups.entries()) {
     const group = {
       id: `restored-group-${groupIndex + 1}`,
@@ -250,9 +292,10 @@ export async function reopenSessionSnapshot(
     for (const [tabIndex, savedTab] of savedGroup.tabs.entries()) {
       const document = documents.get(savedTab.path);
       if (!document) continue;
-      const tabId = `restored-tab-${++nextTabId}`;
+      const tabId = `restored-tab-${groupIndex + 1}-${tabIndex + 1}`;
       const path = document.path;
       state.sessions[path] ??= {
+        editorKey: state.nextEditorKey++,
         id: path,
         path,
         text: document.content,
@@ -266,14 +309,16 @@ export async function reopenSessionSnapshot(
       const view = createViewState(savedTab.view);
       if (document.mode === "sourceOnly" || document.documentKind === "text") {
         view.editorMode = "source";
+        view.visualSelectionFrom = Math.min(
+          view.visualSelectionFrom,
+          document.content.length,
+        );
+        view.visualSelectionTo = Math.min(view.visualSelectionTo, document.content.length);
       }
+      // Normal Markdown stores ProseMirror positions, including node boundaries.
+      // Only the mounted visual view knows its true size and clamps in selectionFor.
       view.selectionFrom = Math.min(view.selectionFrom, document.content.length);
       view.selectionTo = Math.min(view.selectionTo, document.content.length);
-      view.visualSelectionFrom = Math.min(
-        view.visualSelectionFrom,
-        document.content.length,
-      );
-      view.visualSelectionTo = Math.min(view.visualSelectionTo, document.content.length);
       state.tabs[tabId] = {
         id: tabId,
         preview: savedTab.preview,
@@ -297,5 +342,5 @@ export async function reopenSessionSnapshot(
       (group) => group.id === state.activeEditorGroupId,
     )!.activeTabId;
   }
-  return { state, skippedPaths };
+  return state;
 }

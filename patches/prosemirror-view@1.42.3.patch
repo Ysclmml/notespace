@@ -1,0 +1,178 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -743,2 +743,9 @@
+ // basic structure and shared methods.
++// Keep one root child offset while the view tree is stable. Only start
++// inside a block: boundaries and zero-width widgets need the full scan.
++function noteBlock(root, from, to) {
++    var hit = root.noteOffset;
++    return hit && from > hit.start && to < hit.start + hit.child.size &&
++        root.children[hit.index] === hit.child ? hit : null;
++}
+ class ViewDesc {
+@@ -788,2 +795,20 @@
+     posBeforeChild(child) {
++        if (this.noteOffset !== undefined && child.constructor == NodeViewDesc && child.node.type.name == "paragraph") {
++            var hit = this.noteOffset;
++            if (hit && hit.child === child && this.children[hit.index] === child)
++                return hit.start;
++            var index = this.children.indexOf(child);
++            if (index >= 0) {
++                // Only a fully reconciled root has a known total. Scan the shorter side.
++                var start = 0, j;
++                if (index > this.children.length / 2) {
++                    start = this.node.content.size;
++                    for (j = this.children.length - 1; j >= index; j--) start -= this.children[j].size;
++                } else {
++                    for (j = 0; j < index; j++) start += this.children[j].size;
++                }
++                this.noteOffset = { child: child, index: index, start: start };
++                return start;
++            }
++        }
+         for (let i = 0, pos = this.posAtStart;; i++) {
+@@ -922,2 +947,4 @@
+     domFromPos(pos, side) {
++        var hit = noteBlock(this, pos, pos);
++        if (hit) return hit.child.domFromPos(pos - hit.start - hit.child.border, side);
+         if (!this.contentDOM)
+@@ -969,3 +996,4 @@
+         let fromOffset = -1, toOffset = -1;
+-        for (let offset = base, i = 0;; i++) {
++        var hit = base === 0 && noteBlock(this, from, to);
++        for (let offset = hit ? hit.start : base, i = hit ? hit.index : 0;; i++) {
+             let child = this.children[i], end = offset + child.size;
+@@ -1027,2 +1055,4 @@
+         let from = Math.min(anchor, head), to = Math.max(anchor, head);
++        var hit = noteBlock(this, from, to);
++        if (hit) return hit.child.setSelection(anchor - hit.start - hit.child.border, head - hit.start - hit.child.border, view, force);
+         for (let i = 0, offset = 0; i < this.children.length; i++) {
+@@ -1118,3 +1148,4 @@
+     markDirty(from, to) {
+-        for (let offset = 0, i = 0; i < this.children.length; i++) {
++        var hit = noteBlock(this, from, to);
++        for (let offset = hit ? hit.start : 0, i = hit ? hit.index : 0; i < this.children.length; i++) {
+             let child = this.children[i], end = offset + child.size;
+@@ -1381,2 +1412,25 @@
+     updateChildren(view, pos) {
++        // NoteSpace: avoid rebuilding the suffix match map on ordinary typing
++        // in a long, undecorated document. Only reuse identical clean siblings.
++        // The paragraph still reconciles its text and browser selection normally.
++        if (!this.parent && this.children.length > 1000 && !view.composing &&
++            this.dirty < CONTENT_DIRTY && this.innerDeco == DecorationSet.empty &&
++            this.children.length == this.node.childCount && this.dom.getAttribute("data-notespace-selection") == "dom" &&
++            view.state.selection.empty && view.state.selection.$head.depth == 1) {
++            let index = view.state.selection.$head.index(0), blocks = this.node.content.content;
++            let target = this.children[index], next = blocks[index];
++            if (next.type.name == "paragraph" && !next.marks.length && next.childCount == 1 && next.firstChild.isText &&
++                target.constructor == NodeViewDesc && target.node != next && target.node.type == next.type &&
++                target.node.childCount == 1 && target.node.firstChild.isText &&
++                !target.outerDeco.length && target.innerDeco == DecorationSet.empty &&
++                target.dom == target.contentDOM && target.dom.parentNode == this.contentDOM &&
++                this.children.every((child, i) => i == index || child.node === blocks[i] && !child.dirty &&
++                    !child.outerDeco.length && child.innerDeco == DecorationSet.empty) &&
++                target.parent === this) {
++                this.noteOffset = { child: target, index: index, start: view.state.selection.$head.before(1) };
++                if (target.update(next, [], DecorationSet.empty, view)) return;
++            }
++        }
++        // A full reconciliation may splice, wrap or destroy children.
++        if (!this.parent) this.noteOffset = undefined;
+         let inline = this.node.inlineContent, off = pos;
+@@ -1425,2 +1479,6 @@
+         }
++        if (!this.parent && this.children.length > 1000 && !view.composing &&
++            this.innerDeco == DecorationSet.empty && this.children.length == this.node.childCount &&
++            this.dom.getAttribute("data-notespace-selection") == "dom")
++            this.noteOffset = null;
+     }
+diff --git a/dist/index.cjs b/dist/index.cjs
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -657,2 +657,9 @@
+   NODE_DIRTY = 3;
++// Keep one root child offset while the view tree is stable. Only start
++// inside a block: boundaries and zero-width widgets need the full scan.
++function noteBlock(root, from, to) {
++    var hit = root.noteOffset;
++    return hit && from > hit.start && to < hit.start + hit.child.size &&
++        root.children[hit.index] === hit.child ? hit : null;
++}
+ var ViewDesc = function () {
+@@ -719,2 +726,20 @@
+     value: function posBeforeChild(child) {
++      if (this.noteOffset !== undefined && child.constructor == NodeViewDesc && child.node.type.name == "paragraph") {
++          var hit = this.noteOffset;
++          if (hit && hit.child === child && this.children[hit.index] === child)
++              return hit.start;
++          var index = this.children.indexOf(child);
++          if (index >= 0) {
++              // Only a fully reconciled root has a known total. Scan the shorter side.
++              var start = 0, j;
++              if (index > this.children.length / 2) {
++                  start = this.node.content.size;
++                  for (j = this.children.length - 1; j >= index; j--) start -= this.children[j].size;
++              } else {
++                  for (j = 0; j < index; j++) start += this.children[j].size;
++              }
++              this.noteOffset = { child: child, index: index, start: start };
++              return start;
++          }
++      }
+       for (var i = 0, pos = this.posAtStart;; i++) {
+@@ -846,2 +871,4 @@
+     value: function domFromPos(pos, side) {
++      var hit = noteBlock(this, pos, pos);
++      if (hit) return hit.child.domFromPos(pos - hit.start - hit.child.border, side);
+       if (!this.contentDOM) return {
+@@ -903,3 +930,4 @@
+         toOffset = -1;
+-      for (var offset = base, i = 0;; i++) {
++      var hit = base === 0 && noteBlock(this, from, to);
++      for (var offset = hit ? hit.start : base, i = hit ? hit.index : 0;; i++) {
+         var child = this.children[i],
+@@ -965,2 +993,4 @@
+         to = Math.max(anchor, head);
++      var hit = noteBlock(this, from, to);
++      if (hit) return hit.child.setSelection(anchor - hit.start - hit.child.border, head - hit.start - hit.child.border, view, force);
+       for (var i = 0, offset = 0; i < this.children.length; i++) {
+@@ -1039,3 +1069,4 @@
+     value: function markDirty(from, to) {
+-      for (var offset = 0, i = 0; i < this.children.length; i++) {
++      var hit = noteBlock(this, from, to);
++      for (var offset = hit ? hit.start : 0, i = hit ? hit.index : 0; i < this.children.length; i++) {
+         var child = this.children[i],
+@@ -1338,2 +1369,25 @@
+     value: function updateChildren(view, pos) {
++      // NoteSpace: avoid rebuilding the suffix match map on ordinary typing
++      // in a long, undecorated document. Only reuse identical clean siblings.
++      // The paragraph still reconciles its text and browser selection normally.
++      if (!this.parent && this.children.length > 1000 && !view.composing &&
++          this.dirty < CONTENT_DIRTY && this.innerDeco == DecorationSet.empty &&
++          this.children.length == this.node.childCount && this.dom.getAttribute("data-notespace-selection") == "dom" &&
++          view.state.selection.empty && view.state.selection.$head.depth == 1) {
++          var index = view.state.selection.$head.index(0), blocks = this.node.content.content;
++          var target = this.children[index], next = blocks[index];
++          if (next.type.name == "paragraph" && !next.marks.length && next.childCount == 1 && next.firstChild.isText &&
++              target.constructor == NodeViewDesc && target.node != next && target.node.type == next.type &&
++              target.node.childCount == 1 && target.node.firstChild.isText &&
++              !target.outerDeco.length && target.innerDeco == DecorationSet.empty &&
++              target.dom == target.contentDOM && target.dom.parentNode == this.contentDOM &&
++              this.children.every(function(child, i) { return i == index || child.node === blocks[i] && !child.dirty &&
++                  !child.outerDeco.length && child.innerDeco == DecorationSet.empty; }) &&
++              target.parent === this) {
++              this.noteOffset = { child: target, index: index, start: view.state.selection.$head.before(1) };
++              if (target.update(next, [], DecorationSet.empty, view)) return;
++          }
++      }
++      // A full reconciliation may splice, wrap or destroy children.
++      if (!this.parent) this.noteOffset = undefined;
+       var _this6 = this;
+@@ -1364,2 +1418,6 @@
+       }
++      if (!this.parent && this.children.length > 1000 && !view.composing &&
++          this.innerDeco == DecorationSet.empty && this.children.length == this.node.childCount &&
++          this.dom.getAttribute("data-notespace-selection") == "dom")
++          this.noteOffset = null;
+     }

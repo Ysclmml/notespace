@@ -138,16 +138,37 @@ describe("AppShell about repository", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /设置/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "关于与更新" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "启动时检查更新" }));
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     await act(async () => Promise.resolve());
     expect(checkForUpdate).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "帮助与关于" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "关于笔记空间" }));
     fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
     expect(await screen.findByText("已是最新版本。")).toBeVisible();
     expect(checkForUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("opens the shortcut reference directly and keeps regular help on its start page", async () => {
+    const { adapter } = makeAdapter();
+    render(
+      <AppSettingsProvider initialSettings={{ startupBehavior: "empty" }} storage={null}>
+        <AppShell adapter={adapter} />
+      </AppSettingsProvider>,
+    );
+    for (const [entry, page] of [
+      ["快捷键速查", "快捷键速查"],
+      ["使用帮助", "开始使用"],
+    ] as const) {
+      fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "帮助与关于" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: entry }));
+      expect(screen.getByRole("heading", { name: page, level: 3 })).toBeVisible();
+      fireEvent.keyDown(window, { key: "Escape" });
+    }
   });
 
   it("queues a delayed startup announcement until the existing modal closes", async () => {
@@ -200,6 +221,11 @@ describe("AppShell about repository", () => {
       fireEvent.click(
         screen.getByRole("button", { name: messages["toolbar.moreActions"] }),
       );
+      fireEvent.click(
+        screen.getByRole("menuitem", {
+          name: locale === "zh-CN" ? "帮助与关于" : "Help & about",
+        }),
+      );
       fireEvent.click(screen.getByRole("menuitem", { name: messages["about.title"] }));
       const dialog = screen.getByRole("dialog", { name: messages["about.title"] });
       const link = within(dialog).getByRole("link", {
@@ -233,6 +259,11 @@ describe("AppShell about repository", () => {
       const messages = translations[locale];
       fireEvent.click(
         screen.getByRole("button", { name: messages["toolbar.moreActions"] }),
+      );
+      fireEvent.click(
+        screen.getByRole("menuitem", {
+          name: locale === "zh-CN" ? "帮助与关于" : "Help & about",
+        }),
       );
       expect(screen.getByRole("menuitem", { name: messages["about.title"] })).toBeVisible();
       fireEvent.click(screen.getByRole("menuitem", { name: messages["help.title"] }));

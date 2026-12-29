@@ -131,6 +131,34 @@ describe("filesystem change lifecycle", () => {
     expect(props.onChange).toHaveBeenLastCalledWith(["/fixtures/final.md"]);
   });
 
+  it("expedites an isolated opened file and still coalesces repeated writes", async () => {
+    const native = testAdapter();
+    const props = options(native.adapter);
+    const { unmount } = renderHook(() => useFileSystemChanges(props));
+    await settle();
+    await advance(250);
+    vi.mocked(props.onChange).mockClear();
+    const file = "/fixtures/standalone.md";
+    native.emit([file, file, "/fixtures/temp"]);
+    await advance(39);
+    expect(props.onChange).not.toHaveBeenCalled();
+    await advance(1);
+    expect(props.onChange).toHaveBeenCalledExactlyOnceWith([file, "/fixtures/temp"]);
+    vi.mocked(props.onChange).mockClear();
+    for (let i = 0; i < 5; i++) {
+      await advance(160);
+      native.emit([file]);
+    }
+    await advance(249);
+    expect(props.onChange).not.toHaveBeenCalled();
+    await advance(1);
+    expect(props.onChange).toHaveBeenCalledExactlyOnceWith([file]);
+    native.emit([file]);
+    unmount();
+    await advance(1000);
+    expect(props.onChange).toHaveBeenCalledOnce();
+  });
+
   it("falls back to a full check for empty, excessive or oversized path batches", async () => {
     const native = testAdapter();
     const props = options(native.adapter);

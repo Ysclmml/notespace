@@ -1,3 +1,4 @@
+import { parentCaptions } from "../workspace/quickCandidates";
 import {
   useEffect,
   useLayoutEffect,
@@ -8,7 +9,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { PlusIcon } from "../../app/shell/icons";
+import { CloseIcon, PlusIcon, QuickOpenIcon } from "../../app/shell/icons";
+import { ambiguousNoteNames } from "../workspace/workspaceFileName";
+import { NoteName } from "../workspace/NoteName";
 import type { TabCloseScope } from "./tabClosing";
 import "./EditorGroupTabs.css";
 
@@ -21,6 +24,9 @@ export interface EditorGroupTabsProps {
     readonly path: string;
     readonly dirty: boolean;
     readonly preview: boolean;
+    readonly lockAction?: MenuAction;
+    readonly locked?: boolean;
+    readonly externalWarning?: string;
   }[];
   readonly activeTabId: string | null;
   readonly focused: boolean;
@@ -30,10 +36,13 @@ export interface EditorGroupTabsProps {
   readonly onActivate: (tabId: string) => void;
   readonly onClose: (tabId: string) => void;
   readonly onCloseMultiple: (tabId: string, scope: TabCloseScope) => void;
-  readonly onNew: () => void;
+  readonly onNew?: () => void;
+  readonly onListTabs?: () => void;
+  readonly listLabel?: string;
   readonly onSplitRight: (tabId: string) => void;
   readonly onMove: (tabId: string, targetGroupId: string, beforeTabId?: string) => void;
   readonly onKeepOpen: (tabId: string) => void;
+  readonly fileActions: (path: string) => readonly MenuAction[];
   readonly labels: {
     readonly rail: string;
     readonly start: string;
@@ -44,6 +53,7 @@ export interface EditorGroupTabsProps {
     readonly splitRight: string;
     readonly moveTo: (label: string) => string;
     readonly keepOpen: string;
+    readonly previewHint: string;
     readonly close: string;
     readonly closeAll: string;
     readonly closeLeft: string;
@@ -97,7 +107,7 @@ function TabContextMenu({
       if (!menuRef.current?.contains(event.target as Node)) onClose();
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.isComposing || event.keyCode === 229 || event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
@@ -107,12 +117,14 @@ function TabContextMenu({
     document.addEventListener("contextmenu", outside, true);
     document.addEventListener("scroll", outside, true);
     document.addEventListener("keydown", escape);
+    window.addEventListener("blur", onClose);
     window.addEventListener("resize", onClose);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("contextmenu", outside, true);
       document.removeEventListener("scroll", outside, true);
       document.removeEventListener("keydown", escape);
+      window.removeEventListener("blur", onClose);
       window.removeEventListener("resize", onClose);
     };
   }, [menu, onClose]);
@@ -126,6 +138,7 @@ function TabContextMenu({
         event.stopPropagation();
       }}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Tab") {
           onClose();
           return;
@@ -199,9 +212,12 @@ export function EditorGroupTabs({
   onClose,
   onCloseMultiple,
   onNew,
+  onListTabs,
+  listLabel,
   onSplitRight,
   onMove,
   onKeepOpen,
+  fileActions,
   labels,
 }: EditorGroupTabsProps) {
   const [menu, setMenu] = useState<TabMenu | null>(null);
@@ -209,6 +225,28 @@ export function EditorGroupTabs({
     { tabId: string; side: "before" | "after" } | "append" | null
   >(null);
   const [lastDraggedTabId, setLastDraggedTabId] = useState(draggedTabId);
+  const activeItemRef = useRef<HTMLDivElement>(null);
+  const activeIndex = tabs.findIndex((tab) => tab.id === activeTabId);
+  const views = new Map<string, number>();
+  const viewNumber = new Map<string, number>();
+  const byName = new Map<string, Set<string>>();
+  for (const { id, path } of tabs) {
+    const count = (views.get(path) ?? 0) + 1;
+    views.set(path, count);
+    viewNumber.set(id, count);
+    const name = fileName(path);
+    const paths = byName.get(name) ?? new Set<string>();
+    paths.add(path);
+    byName.set(name, paths);
+  }
+  const captions = parentCaptions(
+    [...byName].flatMap(([name, paths]) =>
+      paths.size > 1 ? [...paths].map((path) => ({ name, path })) : [],
+    ),
+  );
+  const names = [...byName.keys()];
+  const ambiguous = ambiguousNoteNames(names);
+  const sharedPrefixes = ambiguousNoteNames(names.map((name) => name.slice(0, 6)));
   const menuTab = menu ? tabs.find((tab) => tab.id === menu.tabId) : undefined;
   const ownsDrag = tabs.some((tab) => tab.id === draggedTabId);
 
@@ -217,6 +255,26 @@ export function EditorGroupTabs({
     setLastDraggedTabId(draggedTabId);
     setDropTarget(null);
   }
+
+  useLayoutEffect(() => {
+    const item = activeItemRef.current;
+    const list = item?.parentElement;
+    if (!item || !list) return;
+
+    // Only reveal the tab inside this group. Never move the document or outer panes.
+    const reveal = () => {
+      if (list.scrollWidth <= list.clientWidth) return;
+      const bounds = list.getBoundingClientRect();
+      const tab = item.getBoundingClientRect();
+      if (tab.left < bounds.left) list.scrollLeft += tab.left - bounds.left;
+      else if (tab.right > bounds.right) list.scrollLeft += tab.right - bounds.right;
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [activeTabId, activeIndex, tabs.length]);
 
   useEffect(() => {
     if (!ownsDrag) return;
@@ -282,91 +340,203 @@ export function EditorGroupTabs({
       }}
       onDrop={(event) => finishDrop(event)}
     >
-      {tabs.length === 0 && <span className="tab-rail__placeholder">{labels.start}</span>}
-      {tabs.map((tab, index) => {
-        const active = tab.id === activeTabId;
-        const name = fileName(tab.path);
-        const indicator =
-          draggedTabId &&
-          dropTarget &&
-          dropTarget !== "append" &&
-          dropTarget.tabId === tab.id
-            ? ` tab-rail__item--drop-${dropTarget.side}`
-            : "";
-        const sideAt = (event: DragEvent<HTMLElement>) => {
-          const bounds = event.currentTarget.getBoundingClientRect();
-          return event.clientX < bounds.left + bounds.width / 2 ? "before" : "after";
-        };
-        return (
-          <div
-            className={`tab-rail__item${active ? " tab-rail__item--active" : ""}${tab.preview ? " tab-rail__item--preview" : ""}${draggedTabId === tab.id ? " tab-rail__item--dragging" : ""}${indicator}`}
-            draggable
-            key={tab.id}
-            onContextMenu={(event) => openMenu(event, tab.id)}
-            onDragEnd={() => {
-              setDropTarget(null);
-              onDragTabChange(null);
-            }}
-            onDragOver={(event) => {
-              if (!internalDrag(event)) return;
-              event.preventDefault();
-              event.stopPropagation();
-              event.dataTransfer.dropEffect = "move";
-              setDropTarget({ tabId: tab.id, side: sideAt(event) });
-            }}
-            onDragStart={(event) => {
-              event.dataTransfer.setData(TAB_DRAG_MIME, tab.id);
-              event.dataTransfer.effectAllowed = "move";
-              setMenu(null);
-              onDragTabChange(tab.id);
-            }}
-            onDrop={(event) =>
-              finishDrop(event, sideAt(event) === "before" ? tab.id : tabs[index + 1]?.id)
-            }
-            onMouseDown={(event) => {
-              if (event.button === 2 || event.ctrlKey) event.preventDefault();
-            }}
-          >
-            <button
-              aria-current={active ? "page" : undefined}
-              className="tab-rail__tab"
-              onClick={(event) => {
-                if (event.button === 0 && !event.ctrlKey) onActivate(tab.id);
+      <div className="tab-rail__list">
+        {tabs.length === 0 && <span className="tab-rail__placeholder">{labels.start}</span>}
+        {tabs.map((tab, index) => {
+          const active = tab.id === activeTabId;
+          const name = fileName(tab.path);
+          const hint = captions.get(tab.path);
+          const total = views.get(tab.path)!;
+          const viewHint = total > 1 ? `${viewNumber.get(tab.id)}/${total}` : "";
+          const description = [tab.path, viewHint, tab.preview && labels.previewHint]
+            .filter(Boolean)
+            .join("\n");
+          const indicator =
+            draggedTabId &&
+            dropTarget &&
+            dropTarget !== "append" &&
+            dropTarget.tabId === tab.id
+              ? ` tab-rail__item--drop-${dropTarget.side}`
+              : "";
+          const sideAt = (event: DragEvent<HTMLElement>) => {
+            const bounds = event.currentTarget.getBoundingClientRect();
+            return event.clientX < bounds.left + bounds.width / 2 ? "before" : "after";
+          };
+          return (
+            <div
+              className={`tab-rail__item${active ? " tab-rail__item--active" : ""}${tab.preview ? " tab-rail__item--preview" : ""}${draggedTabId === tab.id ? " tab-rail__item--dragging" : ""}${indicator}`}
+              data-compact={
+                (!active &&
+                  !tab.preview &&
+                  !tab.dirty &&
+                  !tab.externalWarning &&
+                  !tab.locked &&
+                  !viewHint &&
+                  !hint) ||
+                undefined
+              }
+              draggable
+              key={tab.id}
+              ref={active ? activeItemRef : null}
+              onContextMenu={(event) => openMenu(event, tab.id)}
+              onDragEnd={() => {
+                setDropTarget(null);
+                onDragTabChange(null);
               }}
-              onDoubleClick={(event) => {
-                if (event.button === 0 && !event.ctrlKey) onKeepOpen(tab.id);
+              onDragOver={(event) => {
+                if (!internalDrag(event)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                event.dataTransfer.dropEffect = "move";
+                setDropTarget({ tabId: tab.id, side: sideAt(event) });
               }}
-              title={tab.path}
-              type="button"
+              onDragStart={(event) => {
+                event.dataTransfer.setData(TAB_DRAG_MIME, tab.id);
+                event.dataTransfer.effectAllowed = "move";
+                setMenu(null);
+                onDragTabChange(tab.id);
+              }}
+              onDrop={(event) =>
+                finishDrop(event, sideAt(event) === "before" ? tab.id : tabs[index + 1]?.id)
+              }
+              onMouseDown={(event) => {
+                if (event.button === 2 || event.ctrlKey) event.preventDefault();
+              }}
             >
-              <span className="tab-rail__label">{name}</span>
-              {tab.dirty && (
-                <span aria-label={labels.unsaved} className="tab-rail__dirty" />
+              <button
+                aria-current={active ? "page" : undefined}
+                className="tab-rail__tab"
+                onClick={(event) => {
+                  if (event.button === 0 && !event.ctrlKey) onActivate(tab.id);
+                }}
+                onDoubleClick={(event) => {
+                  if (event.button === 0 && !event.ctrlKey) onKeepOpen(tab.id);
+                }}
+                aria-description={tab.preview ? labels.previewHint : undefined}
+                title={tab.path}
+                type="button"
+              >
+                <QuickOpenIcon className="tab-rail__file" />
+                <span
+                  className="tab-rail__label"
+                  aria-label={name}
+                  title={tab.preview || viewHint ? description : undefined}
+                >
+                  {hint ? (
+                    name
+                  ) : (
+                    <NoteName
+                      name={name}
+                      ambiguous={ambiguous}
+                      keepTail={
+                        sharedPrefixes.has(name.slice(0, 6).trim().toLowerCase()) ||
+                        name.length >= 16
+                      }
+                    />
+                  )}
+                </span>
+                {tab.locked && (
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 16 16"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    fill="none"
+                    aria-label={tab.lockAction?.label}
+                  >
+                    <rect x="3" y="7" width="10" height="8" rx="2" />
+                    <path d="M5 7V5a3 3 0 1 1 6 0v2" />
+                  </svg>
+                )}
+                {hint && <span className="tab-rail__parent">{hint}</span>}
+                {viewHint && <span className="tab-rail__view">{viewHint}</span>}
+                {tab.externalWarning && (
+                  <span
+                    className="tab-rail__conflict"
+                    role="img"
+                    title={tab.externalWarning}
+                    aria-label={tab.externalWarning}
+                  >
+                    !
+                  </span>
+                )}
+                {tab.dirty && (
+                  <span aria-label={labels.unsaved} className="tab-rail__dirty" />
+                )}
+              </button>
+              {tab.preview && (
+                <button
+                  className="tab-rail__pin"
+                  type="button"
+                  aria-label={labels.keepOpen + " · " + name}
+                  title={labels.keepOpen}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => {
+                    if (event.button === 0 && !event.ctrlKey) onKeepOpen(tab.id);
+                  }}
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 16 16"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 1 6 6m-5-5L6 6 3 6l7 7v-3l4-4M6.5 9.5 2 14" />
+                  </svg>
+                </button>
               )}
-            </button>
-            <button
-              aria-label={labels.closeTab(name)}
-              className="tab-rail__close"
-              onClick={(event) => {
-                if (event.button === 0 && !event.ctrlKey) onClose(tab.id);
-              }}
-              type="button"
-            >
-              ×
-            </button>
-          </div>
-        );
-      })}
+              <button
+                aria-label={labels.closeTab(name)}
+                className="tab-rail__close"
+                onClick={(event) => {
+                  if (event.button === 0 && !event.ctrlKey) onClose(tab.id);
+                }}
+                type="button"
+              >
+                <CloseIcon width="15" height="15" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
       <button
         aria-label={labels.newTab}
         className="tab-rail__new"
+        disabled={!onNew}
         onClick={(event) => {
-          if (event.button === 0 && !event.ctrlKey) onNew();
+          if (event.button === 0 && !event.ctrlKey) onNew?.();
         }}
         type="button"
       >
         <PlusIcon />
       </button>
+      {onListTabs && (
+        <button
+          type="button"
+          aria-label={listLabel}
+          title={listLabel}
+          className="tab-rail__new"
+          onClick={onListTabs}
+        >
+          <svg
+            width="16"
+            height="16"
+            aria-hidden="true"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          >
+            <path d="m4 6 4 4 4-4" />
+          </svg>
+        </button>
+      )}
       {menu && menuTab && (
         <TabContextMenu
           groups={[
@@ -374,6 +544,7 @@ export function EditorGroupTabs({
               ...(menuTab.preview
                 ? [{ label: labels.keepOpen, run: () => onKeepOpen(menu.tabId) }]
                 : []),
+              ...(menuTab.lockAction ? [menuTab.lockAction] : []),
               { label: labels.splitRight, run: () => onSplitRight(menu.tabId) },
             ],
             destinations
@@ -382,6 +553,7 @@ export function EditorGroupTabs({
                 label: labels.moveTo(destination.label),
                 run: () => onMove(menu.tabId, destination.id),
               })),
+            fileActions(menuTab.path),
             [
               { label: labels.close, run: () => onClose(menu.tabId) },
               {

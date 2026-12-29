@@ -1,0 +1,68 @@
+.layout-dialog::backdrop {
+  background: var(--scrim);
+}
+.layout-dialog :is(form, .layout-dialog__item) {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.layout-dialog :is(input, .layout-dialog__info) {
+  flex: 1;
+  min-width: 0;
+}
+.layout-dialog p {
+  color: var(--ink-600);
+  margin: 6px 0 16px;
+}
+.layout-dialog__name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+.layout-dialog__name svg {
+  color: var(--surface-selected-ink);
+}
+.layout-dialog__name strong {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.layout-dialog__name span,
+.layout-dialog__files {
+  color: var(--ink-600);
+  font-size: 12px;
+}
+.layout-dialog__files {
+  margin: 4px 0 0 26px;
+  overflow-wrap: anywhere;
+}
+.layout-dialog [role="alert"] {
+  color: var(--danger-600);
+}
+.layout-dialog__item {
+  align-items: flex-start;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line-200);
+}
+.layout-dialog__item button {
+  padding-inline: 9px;
+  min-height: 30px;
+  white-space: nowrap;
+}
+.layout-dialog form {
+  margin-top: 12px;
+}
+@media (max-width: 460px) {
+  .layout-dialog form {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .layout-dialog__item {
+    flex-wrap: wrap;
+  }
+  .layout-dialog .layout-dialog__info {
+    flex-basis: 100%;
+  }
+}

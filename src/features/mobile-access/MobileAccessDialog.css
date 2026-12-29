@@ -5,28 +5,22 @@
   display: grid;
   place-items: center;
   padding: 28px;
-  background: rgb(27 33 45 / 24%);
+  background: var(--scrim);
   backdrop-filter: blur(3px);
 }
 
 .mobile-access-dialog {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  box-sizing: border-box;
-  width: min(680px, 100%);
+  --dialog-width: 680px;
   max-height: min(760px, calc(100dvh - 56px));
+  padding: 0;
   overflow: hidden;
-  color: var(--ink-950);
-  background: var(--paper-0);
-  border: 1px solid var(--line-300);
-  border-radius: 16px;
-  box-shadow: 0 22px 70px rgb(25 32 45 / 28%);
-  font: 14px/1.55 var(--font-ui, -apple-system, BlinkMacSystemFont, sans-serif);
 }
 
 .mobile-access-dialog__titlebar {
   position: relative;
-  padding: 22px 64px 19px 24px;
+  padding: 18px 60px 16px 22px;
   background: var(--paper-1);
   border-bottom: 1px solid var(--line-200);
 }
@@ -38,11 +32,6 @@
   margin: 0;
 }
 
-.mobile-access-dialog__titlebar h2 {
-  font-size: 19px;
-  line-height: 1.35;
-}
-
 .mobile-access-dialog__titlebar p {
   margin-top: 4px;
   color: var(--ink-500);
@@ -51,21 +40,8 @@
 
 .mobile-access-dialog__close {
   position: absolute;
-  top: 19px;
-  right: 20px;
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  padding: 0 0 2px;
-  color: var(--ink-700);
-  background: var(--paper-0);
-  border: 1px solid var(--line-300);
-  border-radius: 50%;
-  font: inherit;
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
+  top: 17px;
+  right: 18px;
 }
 
 .mobile-access-dialog__body {
@@ -148,15 +124,7 @@
 }
 
 .mobile-access-port-setting input {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
-  color: var(--ink-800);
-  background: var(--paper-0);
-  border: 1px solid var(--line-300);
-  border-radius: 8px;
-  font: 14px/1.4 var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -171,7 +139,7 @@
 
 .mobile-access-port-setting__error {
   color: var(--danger-600, #a13d35);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .mobile-access-section {
@@ -284,7 +252,7 @@
 }
 
 .mobile-access-checkbox input:checked + span {
-  background: var(--accent-700);
+  background: var(--action-hover);
   border-color: var(--accent-700);
 }
 
@@ -315,33 +283,6 @@
   text-align: center;
 }
 
-.mobile-access-secondary-button,
-.mobile-access-copy-button,
-.mobile-access-dialog__footer button {
-  min-height: 34px;
-  padding: 6px 13px;
-  color: var(--ink-800);
-  background: var(--paper-0);
-  border: 1px solid var(--line-300);
-  border-radius: 8px;
-  font: inherit;
-  cursor: pointer;
-}
-
-.mobile-access-secondary-button:hover:not(:disabled),
-.mobile-access-copy-button:hover:not(:disabled),
-.mobile-access-dialog__footer button:hover:not(:disabled),
-.mobile-access-dialog__close:hover {
-  background: var(--paper-3);
-}
-
-.mobile-access-secondary-button:disabled,
-.mobile-access-copy-button:disabled,
-.mobile-access-dialog__footer button:disabled {
-  cursor: not-allowed;
-  opacity: 0.58;
-}
-
 .mobile-access-service {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -369,7 +310,7 @@
 .mobile-access-service dt {
   margin-bottom: 5px;
   color: var(--ink-500);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -436,7 +377,7 @@
 .mobile-access-dialog__footer {
   display: flex;
   justify-content: flex-end;
-  padding: 16px 24px;
+  padding: 14px 22px;
   background: var(--paper-1);
   border-top: 1px solid var(--line-200);
 }
@@ -445,19 +386,7 @@
   min-width: 108px;
 }
 
-.mobile-access-dialog__footer button.mobile-access-primary-button {
-  color: white;
-  background: var(--accent-700);
-  border-color: var(--accent-700);
-}
-
-.mobile-access-dialog__footer button.mobile-access-danger-button {
-  color: var(--danger-600, #a13d35);
-  background: var(--danger-50, #fff3f1);
-  border-color: var(--danger-200, #efd0cb);
-}
-
-.mobile-access-dialog :is(button, input):focus-visible {
+.mobile-access-dialog :is(button, input[type="checkbox"]):focus-visible {
   outline: 2px solid var(--accent-600);
   outline-offset: 2px;
 }

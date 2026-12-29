@@ -25,6 +25,120 @@ beforeEach(() => {
 });
 
 describe("EditorContextMenu", () => {
+  it("keeps a submenu open while crossing an adjacent row to reach it", () => {
+    const editor = document.createElement("div");
+    editor.className = "ProseMirror";
+    editor.contentEditable = "true";
+    vi.useFakeTimers();
+    try {
+      render(
+        <AppSettingsProvider storage={null}>
+          <EditorContextMenu
+            open
+            target={editor}
+            onClose={vi.fn()}
+            position={{ x: 20, y: 20 }}
+          />
+        </AppSettingsProvider>,
+      );
+      fireEvent.pointerEnter(screen.getByRole("menuitem", { name: "段落" }));
+      const sub = screen.getByRole("menu", { name: "段落" });
+      fireEvent.pointerEnter(screen.getByRole("menuitem", { name: "格式" }));
+      fireEvent.pointerEnter(sub);
+      vi.advanceTimersByTime(200);
+      expect(sub).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("routes arrows, activation and Escape through the menu without moving a backwards selection", async () => {
+    const p = document.createElement("p");
+    p.className = "ProseMirror";
+    p.setAttribute("contenteditable", "true");
+    p.textContent = "正文反选";
+    document.body.append(p);
+    const selection = window.getSelection()!;
+    const close = vi.fn(),
+      insert = vi.fn();
+    const editorKey = vi.fn();
+    p.addEventListener("keydown", editorKey);
+    try {
+      p.focus();
+      selection.setBaseAndExtent(p.firstChild!, 4, p.firstChild!, 1);
+      render(
+        <AppSettingsProvider storage={null}>
+          <EditorContextMenu
+            open
+            target={p}
+            onClose={close}
+            position={{ x: 48, y: 48 }}
+            actions={{ insertTable: insert }}
+          />
+        </AppSettingsProvider>,
+      );
+      const key = (key: string) => fireEvent.keyDown(p, { key });
+      fireEvent.keyDown(p, { key: "Enter", isComposing: true });
+      expect(editorKey).toHaveBeenCalledOnce();
+      editorKey.mockClear();
+      expect(key("ArrowDown")).toBe(false);
+      expect(document.querySelector("[data-current]")).toHaveTextContent("撤销");
+      key("ArrowUp");
+      expect(document.querySelector("[data-current]")).toHaveTextContent("插入");
+      key("ArrowRight");
+      expect(document.querySelector("[data-current]")).toHaveTextContent("表格");
+      key("Escape");
+      expect(close).not.toHaveBeenCalled();
+      expect(document.querySelector("[data-current]")).toHaveTextContent("插入");
+      key("Enter");
+      key("Enter");
+      await waitFor(() => expect(insert).toHaveBeenCalledOnce());
+      expect(editorKey).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(p);
+      expect([selection.anchorOffset, selection.focusOffset]).toEqual([4, 1]);
+    } finally {
+      p.remove();
+    }
+  });
+  it("keeps the entire branch visible near the bottom right and allows menu scrolling", () => {
+    const editor = document.createElement("div");
+    editor.className = "ProseMirror";
+    editor.contentEditable = "true";
+    const close = vi.fn();
+    const measurement = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("editor-context-menu__submenu"))
+          return new DOMRect(0, 0, 224, 315);
+        if (this.classList.contains("editor-context-menu"))
+          return new DOMRect(0, window.innerHeight - 288, 224, 280);
+        return new DOMRect(0, window.innerHeight - 98, 210, 27);
+      });
+    try {
+      render(
+        <AppSettingsProvider storage={null}>
+          <EditorContextMenu
+            open
+            onClose={close}
+            position={{ x: window.innerWidth - 2, y: window.innerHeight - 2 }}
+            target={editor}
+          />
+        </AppSettingsProvider>,
+      );
+      const trigger = screen.getByRole("menuitem", { name: "段落" });
+      fireEvent.pointerEnter(trigger);
+      fireEvent.click(trigger);
+      const sub = screen.getByRole("menu", { name: "段落" });
+      expect(parseFloat(sub.style.top) + 315).toBe(window.innerHeight - 8);
+      expect(parseFloat(sub.style.left) + 224).toBeLessThan(window.innerWidth - 224);
+      fireEvent.scroll(sub);
+      expect(close).not.toHaveBeenCalled();
+      fireEvent.scroll(window);
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      measurement.mockRestore();
+    }
+  });
   it("shows customized platform shortcuts, cleared bindings and headings through level six", () => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     const surface = document.createElement("div");
@@ -106,6 +220,11 @@ describe("EditorContextMenu", () => {
   });
 
   it("shows an explicit copy failure without switching to link text and keeps the error inside the viewport", async () => {
+    const measurement = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return new DOMRect(0, 0, 224, this.querySelector('[role="alert"]') ? 230 : 144);
+      });
     const image = document.createElement("img");
     image.src = "https://example.test/remote.png";
     document.body.append(image);
@@ -129,6 +248,7 @@ describe("EditorContextMenu", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("无法完成图片操作"),
     );
     expect(parseFloat(menu.style.top)).toBeLessThan(beforeTop);
+    measurement.mockRestore();
     expect(onClose).not.toHaveBeenCalled();
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
     image.remove();
@@ -208,7 +328,7 @@ describe("EditorContextMenu", () => {
     expect(screen.getByRole("menuitem", { name: /粘贴/ })).toBeVisible();
   });
 
-  it("uses a compact native-style surface and disables unavailable selection actions", () => {
+  it("uses the shared menu row height and disables unavailable selection actions", () => {
     const input = document.createElement("textarea");
     input.value = "no active selection";
     input.setSelectionRange(0, 0);
@@ -228,7 +348,7 @@ describe("EditorContextMenu", () => {
     const copy = screen.getByRole("menuitem", { name: /Copy/ });
     expect(getComputedStyle(menu).width).toBe("224px");
     expect(getComputedStyle(menu).fontSize).toBe("13px");
-    expect(getComputedStyle(copy).minHeight).toBe("27px");
+    expect(getComputedStyle(copy).minHeight).toBe("var(--menu-row)");
     expect(copy).toBeDisabled();
     expect(screen.getByRole("menuitem", { name: /Select All/ })).toBeEnabled();
     input.remove();
@@ -352,6 +472,14 @@ describe("EditorContextMenu", () => {
         />
       </AppSettingsProvider>,
     );
+    fireEvent.pointerEnter(screen.getByRole("menuitem", { name: "复制为" }));
+    expect(screen.getByRole("menuitem", { name: /^Markdown/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^纯文本/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "粘贴为" }));
+    for (const name of [/^保留原有格式/, /^Markdown/, /^纯文本/]) {
+      expect(screen.getByRole("menuitem", { name })).toBeEnabled();
+    }
+    fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.pointerEnter(screen.getByRole("menuitem", { name: "段落" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /^二级标题/ }));
     await waitFor(() =>

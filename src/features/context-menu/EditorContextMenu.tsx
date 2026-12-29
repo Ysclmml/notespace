@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useI18n, type TranslationKey } from "../../app/i18n";
 import {
@@ -7,6 +7,8 @@ import {
   type FormattingAction,
 } from "../shortcuts/shortcuts";
 import { useFormattingShortcuts } from "../editor/useFormattingShortcuts";
+import { showCopyResult } from "../editor/copyFeedback";
+import { clipboardView } from "../editor/visualClipboard";
 import {
   executeEditorContextMenuCommand,
   isReadOnlyCodeTarget,
@@ -16,6 +18,8 @@ import {
   type EditorContextMenuCommand,
 } from "./editorCommands";
 import type { ContextMenuPosition } from "./useEditorContextMenu";
+import { menuNavigation, selectRow } from "./menuNavigation";
+import { fitMenu, placeSubmenu } from "./menuPlacement";
 import "./EditorContextMenu.css";
 import {
   resolveImageActionTarget,
@@ -41,6 +45,7 @@ export interface EditorContextMenuProps {
   readonly position: ContextMenuPosition;
   readonly target?: EventTarget | null;
   readonly actions?: EditorContextMenuActions;
+  readonly selectionActions?: readonly { label: string; run: () => void }[];
   readonly readOnly?: boolean;
   readonly onClose: () => void;
 }
@@ -53,7 +58,7 @@ interface MenuItem {
 }
 
 interface MenuBranch {
-  readonly id: "paragraph" | "format" | "insert" | "table";
+  readonly id: "paragraph" | "format" | "insert" | "table" | "copyAs" | "pasteAs";
   readonly label: TranslationKey;
   readonly items: ReadonlyArray<MenuItem>;
   readonly separated?: boolean;
@@ -92,6 +97,29 @@ const READ_ONLY_ITEMS: ReadonlyArray<MenuItem> = [
   },
 ];
 
+const COPY_AS: MenuBranch = {
+  id: "copyAs",
+  label: "context.copyAs",
+  items: [
+    { command: "copyMarkdown", label: "context.markdown", shortcut: "Mod+Shift+C" },
+    { command: "copyPlain", label: "context.plainText" },
+  ],
+};
+
+const PASTE_AS: MenuBranch = {
+  id: "pasteAs",
+  label: "context.pasteAs",
+  items: [
+    { command: "paste", label: "context.pasteFormatted", shortcut: "Mod+V" },
+    {
+      command: "pasteMarkdown",
+      label: "context.markdown",
+      shortcut: "Mod+Alt+V",
+    },
+    { command: "pastePlain", label: "context.plainText", shortcut: "Mod+Shift+V" },
+  ],
+};
+
 const VISUAL_BRANCHES: ReadonlyArray<MenuBranch> = [
   {
     id: "paragraph",
@@ -127,6 +155,7 @@ const VISUAL_BRANCHES: ReadonlyArray<MenuBranch> = [
     label: "context.insert",
     items: [
       { command: "insertTable", label: "context.insertTable" },
+      { command: "insertLocalImage", label: "context.insertLocalImage" },
       { command: "codeBlock", label: "context.codeBlock" },
       { command: "horizontalRule", label: "context.horizontalRule" },
     ],
@@ -193,7 +222,8 @@ function isItemDisabled(
   target: EventTarget | null | undefined,
   writable: boolean,
 ): boolean {
-  if (command === "copy") return !hasTextSelection(target);
+  if (command === "copy" || command === "copyMarkdown" || command === "copyPlain")
+    return !hasTextSelection(target);
   if (command === "cut") return !writable || !hasTextSelection(target);
   if (command === "paste" || command === "undo" || command === "redo") {
     return !writable;
@@ -202,6 +232,7 @@ function isItemDisabled(
 }
 
 export function EditorContextMenu({
+  selectionActions = [],
   actions,
   onClose,
   open,
@@ -209,7 +240,7 @@ export function EditorContextMenu({
   readOnly = false,
   target,
 }: EditorContextMenuProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const shortcuts = useFormattingShortcuts();
   const itemShortcut = (item: MenuItem) =>
     formatShortcut(
@@ -218,22 +249,44 @@ export function EditorContextMenu({
         : (item.shortcut ?? null),
     );
   const menuRef = useRef<HTMLDivElement>(null);
+  const submenuRef = useRef<HTMLDivElement>(null);
   const [openBranch, setOpenBranch] = useState<MenuBranch["id"] | null>(null);
+  const pendingBranch = useRef<number | undefined>(undefined);
+  const cancelHover = useCallback(() => {
+    window.clearTimeout(pendingBranch.current);
+    pendingBranch.current = undefined;
+  }, []);
+  const hoverBranch = (next: typeof openBranch) => {
+    cancelHover();
+    if (next === openBranch) return;
+    // The submenu may open above its trigger. Allow diagonal travel across
+    // adjacent rows without delaying the initial opening or keyboard actions.
+    if (openBranch === null) setOpenBranch(next);
+    else pendingBranch.current = window.setTimeout(() => setOpenBranch(next), 140);
+  };
   const [actionError, setActionError] = useState(false);
   const image = resolveImageActionTarget(target);
   const link = resolveContextMenuLink(target);
   const writable = !readOnly && (target == null || isWritableEditorTarget(target));
   const readOnlyCode = isReadOnlyCodeTarget(target);
-  const visualMarkdown = isVisualMarkdownTarget(target);
+  const visualMarkdown =
+    isVisualMarkdownTarget(target) &&
+    !(target instanceof Element && target.closest(".cm-editor"));
+  const root =
+    target instanceof Element ? target.closest<HTMLElement>(".ProseMirror") : null;
+  const canFormatClipboard = !!root && !!clipboardView(root);
   const tableTarget = isTableTarget(target);
   const branches = useMemo(
     () =>
-      visualMarkdown && !readOnly && !image
-        ? tableTarget
-          ? [...VISUAL_BRANCHES, TABLE_BRANCH]
-          : VISUAL_BRANCHES
-        : [],
-    [tableTarget, visualMarkdown, readOnly, image],
+      !visualMarkdown || image
+        ? []
+        : [
+            ...(canFormatClipboard ? [COPY_AS] : []),
+            ...(canFormatClipboard && writable ? [PASTE_AS] : []),
+            ...(readOnly ? [] : VISUAL_BRANCHES),
+            ...(!readOnly && tableTarget ? [TABLE_BRANCH] : []),
+          ],
+    [tableTarget, visualMarkdown, readOnly, image, canFormatClipboard, writable],
   );
   const menuItems = useMemo(() => {
     const items: MenuItem[] = [];
@@ -278,8 +331,19 @@ export function EditorContextMenu({
       if (firstItem) editingItems[0] = { ...firstItem, separated: true };
     }
     items.push(...editingItems);
+    if (
+      writable &&
+      target instanceof Element &&
+      target.closest(".markdown-editor__source-host")
+    ) {
+      items.push({
+        command: "insertLocalImage",
+        label: "context.insertLocalImage",
+        separated: true,
+      });
+    }
     return items;
-  }, [actions, image, link, readOnly, readOnlyCode, writable]);
+  }, [actions, image, link, readOnly, readOnlyCode, writable, target]);
   const closeMenu = useCallback(() => {
     setOpenBranch(null);
     setActionError(false);
@@ -287,53 +351,71 @@ export function EditorContextMenu({
   }, [onClose]);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || !menuRef.current) return;
+    const handleKey = menuNavigation(menuRef.current, closeMenu, () => setOpenBranch(null));
+    const navigate = (event: KeyboardEvent) => {
+      cancelHover();
+      handleKey(event);
+    };
     const closeOnPointerDown = (event: PointerEvent) => {
+      cancelHover();
       if (!menuRef.current?.contains(event.target as Node)) closeMenu();
     };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeMenu();
+    const closeOnViewportChange = (event: Event) => {
+      cancelHover();
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) {
+        if (event.target === menuRef.current) setOpenBranch(null);
+        return;
+      }
+      closeMenu();
     };
-    const closeOnViewportChange = () => closeMenu();
     document.addEventListener("pointerdown", closeOnPointerDown);
-    window.addEventListener("keydown", closeOnEscape);
+    window.addEventListener("keydown", navigate, true);
+    window.addEventListener("blur", closeMenu);
     window.addEventListener("resize", closeOnViewportChange);
     window.addEventListener("scroll", closeOnViewportChange, true);
     return () => {
+      cancelHover();
       document.removeEventListener("pointerdown", closeOnPointerDown);
-      window.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("keydown", navigate, true);
+      window.removeEventListener("blur", closeMenu);
       window.removeEventListener("resize", closeOnViewportChange);
       window.removeEventListener("scroll", closeOnViewportChange, true);
     };
-  }, [closeMenu, open]);
+  }, [cancelHover, closeMenu, open]);
+
+  // Both menus are viewport-relative. Measure only while open, before paint,
+  // including when a localized label wraps or an image action shows an error.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !menu) return;
+    const rect = menu.getBoundingClientRect();
+    const left = fitMenu(position.x, rect.width, window.innerWidth);
+    const top = fitMenu(position.y, rect.height, window.innerHeight);
+    const sub = submenuRef.current;
+    const trigger = sub?.previousElementSibling;
+    if (sub && trigger) placeSubmenu(sub, rect, trigger.getBoundingClientRect(), left, top);
+    menu.style.left = left + "px";
+    menu.style.top = top + "px";
+    if (sub && trigger?.hasAttribute("data-current"))
+      selectRow(menu, sub.querySelector<HTMLButtonElement>("button:enabled") ?? undefined);
+  });
 
   if (!open || (image && menuItems.length === 0)) return null;
-
-  const menuWidth = 224;
-  const separatedCount = menuItems.filter((item) => item.separated).length;
-  const branchCount = branches.length;
-  const estimatedHeight =
-    12 +
-    (menuItems.length + branchCount) * 28 +
-    separatedCount * 6 +
-    (actionError ? 100 : 0);
-  const viewportWidth =
-    typeof window === "undefined" ? position.x + menuWidth : window.innerWidth;
-  const viewportHeight =
-    typeof window === "undefined" ? position.y + estimatedHeight : window.innerHeight;
-  const left = Math.max(8, Math.min(position.x, viewportWidth - menuWidth - 8));
-  const top = Math.max(8, Math.min(position.y, viewportHeight - estimatedHeight - 8));
-  const submenuOnLeft = left + menuWidth * 2 > viewportWidth - 8;
 
   return (
     <div
       aria-label={t(image ? "context.imageMenu" : "menu.edit")}
       className="editor-context-menu"
       onContextMenu={(event) => event.preventDefault()}
+      onPointerMove={(event) => {
+        if (event.currentTarget.hasAttribute("data-keyboard"))
+          selectRow(event.currentTarget);
+      }}
       ref={menuRef}
       role="menu"
-      style={{ left, top }}
     >
+      <span className="editor-context-menu__announcement" aria-live="polite" />
       {menuItems.map((item) => {
         const disabled = isItemDisabled(item.command, target, writable);
         return (
@@ -345,6 +427,7 @@ export function EditorContextMenu({
             }
             disabled={disabled}
             key={item.command}
+            onPointerEnter={() => hoverBranch(null)}
             onClick={() => {
               const context: EditorContextMenuActionContext = {
                 command: item.command,
@@ -363,12 +446,16 @@ export function EditorContextMenu({
                         target,
                         link?.href,
                       );
+                  if (item.command.startsWith("copy") && typeof result === "boolean")
+                    showCopyResult(result, locale === "zh-CN");
                   if (image && result === false) {
                     setActionError(true);
                     return;
                   }
                   closeMenu();
                 } catch {
+                  if (item.command.startsWith("copy"))
+                    showCopyResult(false, locale === "zh-CN");
                   if (image) setActionError(true);
                   else closeMenu();
                 }
@@ -384,6 +471,26 @@ export function EditorContextMenu({
           </button>
         );
       })}
+      {selectionActions.map((item, index) => (
+        <button
+          key={item.label}
+          onPointerEnter={() => hoverBranch(null)}
+          type="button"
+          className={
+            index === 0
+              ? "editor-context-menu__item editor-context-menu__item--separated"
+              : "editor-context-menu__item"
+          }
+          role="menuitem"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => {
+            closeMenu();
+            item.run();
+          }}
+        >
+          {item.label}
+        </button>
+      ))}
       {actionError && (
         <p className="editor-context-menu__error" role="alert">
           {t("context.imageActionFailed")}
@@ -399,10 +506,9 @@ export function EditorContextMenu({
                 ? "editor-context-menu__item editor-context-menu__item--separated"
                 : "editor-context-menu__item"
             }
-            onClick={() =>
-              setOpenBranch((current) => (current === branch.id ? null : branch.id))
-            }
-            onPointerEnter={() => setOpenBranch(branch.id)}
+            onClick={() => setOpenBranch(branch.id)}
+            onPointerDown={(event) => event.preventDefault()}
+            onPointerEnter={() => hoverBranch(branch.id)}
             role="menuitem"
             type="button"
           >
@@ -414,11 +520,9 @@ export function EditorContextMenu({
           {openBranch === branch.id && (
             <div
               aria-label={t(branch.label)}
-              className={
-                submenuOnLeft
-                  ? "editor-context-menu editor-context-menu__submenu editor-context-menu__submenu--left"
-                  : "editor-context-menu editor-context-menu__submenu"
-              }
+              className="editor-context-menu editor-context-menu__submenu"
+              onPointerEnter={cancelHover}
+              ref={submenuRef}
               role="menu"
             >
               {branch.items.map((item) => (
@@ -429,6 +533,7 @@ export function EditorContextMenu({
                       : "editor-context-menu__item"
                   }
                   key={item.command}
+                  disabled={isItemDisabled(item.command, target, writable)}
                   onClick={() => {
                     const context: EditorContextMenuActionContext = {
                       command: item.command,

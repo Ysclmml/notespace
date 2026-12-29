@@ -25,7 +25,7 @@ pub async fn export_html(
     allow_remote_images: Option<bool>,
 ) -> BackendResult<Option<ExportHtmlResult>> {
     let selected = rfd::AsyncFileDialog::new()
-        .set_title("导出 HTML / Export HTML")
+        .set_title(super::dialog_text("导出 HTML", "Export HTML"))
         .set_file_name(suggested_html_name(&suggested_file_name))
         .add_filter("HTML", &["html", "htm"])
         .save_file()

@@ -5,11 +5,11 @@
   box-sizing: border-box;
   min-width: 0;
   min-height: 0;
-  grid-template-rows: 46px auto minmax(0, 1fr);
-  border: 1px solid #dde1e8;
+  grid-template-rows: 46px minmax(0, 1fr);
+  border: 1px solid var(--line-200);
   overflow: hidden;
-  color: #252a32;
-  background: #fbfbfc;
+  color: var(--ink-900);
+  background: var(--paper-1);
   font-family: var(--font-ui);
   text-align: left;
 }
@@ -21,7 +21,14 @@
   box-shadow: 0 6px 22px rgba(31, 42, 61, 0.06);
 }
 
+.code-file-preview__find,
+.code-file-preview__editor {
+  grid-area: 2 / 1;
+}
+
 .code-file-preview__find {
+  position: relative;
+  pointer-events: none;
   min-width: 0;
   min-height: 0;
 }
@@ -30,7 +37,7 @@
   width: 100%;
   height: clamp(360px, 62vh, 680px);
   max-height: calc(100vh - 88px);
-  grid-template-rows: 48px auto minmax(0, 1fr);
+  grid-template-rows: 48px minmax(0, 1fr);
   border-radius: 10px;
   box-shadow: 0 16px 48px rgba(31, 42, 61, 0.2);
 }
@@ -53,8 +60,8 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
   padding: 0 10px 0 14px;
-  border-bottom: 1px solid #e4e7ec;
-  background: #f7f8fa;
+  border-bottom: 1px solid var(--line-200);
+  background: var(--paper-2);
 }
 
 .code-file-preview__identity,
@@ -75,7 +82,7 @@
 
 .code-file-preview__language {
   flex: 0 0 auto;
-  color: #323a47;
+  color: var(--ink-800);
   font-size: 12px;
   font-weight: 700;
 }
@@ -83,7 +90,7 @@
 .code-file-preview__path {
   min-width: 40px;
   overflow: hidden;
-  color: #7b8492;
+  color: var(--ink-500);
   font-family: var(--font-mono);
   font-size: 11px;
   text-overflow: ellipsis;
@@ -94,8 +101,8 @@
   flex: 0 0 auto;
   padding: 2px 6px;
   border-radius: 4px;
-  color: #47619a;
-  background: #eaf0ff;
+  color: var(--accent-700);
+  background: var(--accent-100);
   font-size: 10px;
   white-space: nowrap;
 }
@@ -104,10 +111,10 @@
   min-width: max-content;
   height: 29px;
   padding: 0 10px;
-  border: 1px solid #d8dde6;
+  border: 1px solid var(--line-300);
   border-radius: 6px;
-  color: #4d5869;
-  background: #fff;
+  color: var(--ink-600);
+  background: var(--paper-0);
   font-size: 11px;
   line-height: 1;
   white-space: nowrap;
@@ -115,13 +122,13 @@
 }
 
 .code-file-preview__actions button:hover {
-  border-color: #b9c7e6;
-  color: #315fcf;
-  background: #f5f8ff;
+  border-color: var(--accent-500);
+  color: var(--accent-600);
+  background: var(--accent-100);
 }
 
 .code-file-preview__actions button:focus-visible {
-  outline: 2px solid rgba(63, 105, 210, 0.35);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -131,7 +138,7 @@
   min-height: 0;
   overflow: hidden;
   overscroll-behavior: contain;
-  background: #fbfbfc;
+  background: var(--paper-1);
 }
 
 .code-file-preview__editor .cm-editor {
@@ -147,7 +154,7 @@
 
 .code-file-preview__editor .cm-content {
   margin: 0;
-  color: #252a32;
+  color: var(--ink-900);
   font-family: var(--font-mono);
   font-style: normal;
   font-weight: 400;
@@ -164,21 +171,21 @@
 
 .code-file-preview__editor .cm-editor.cm-focused .cm-selectionBackground,
 .code-file-preview__editor .cm-editor .cm-selectionBackground {
-  background-color: #b8cff8;
+  background-color: var(--selection);
 }
 
 .code-file-preview__editor .cm-content ::selection {
-  color: #17233a;
-  background-color: #b8cff8;
+  color: var(--selection-ink);
+  background-color: var(--selection);
 }
 
 .code-file-preview__editor .cm-editor .cm-activeLine {
-  background-color: rgba(65, 105, 180, 0.12);
+  background-color: var(--code-active-line);
 }
 
 .code-file-preview__editor .cm-editor .cm-activeLineGutter {
-  color: #44546b;
-  background-color: #dbe5f5;
+  color: var(--ink-700);
+  background-color: var(--accent-100);
 }
 
 .code-file-preview__editor .cm-gutters {
@@ -198,8 +205,7 @@
 }
 
 .code-file-preview__editor .code-file-preview__target-line {
-  background: rgba(53, 104, 232, 0.11);
-  box-shadow: inset 3px 0 #4d78df;
+  background: var(--surface-selected);
 }
 
 @media (max-width: 720px) {
@@ -215,4 +221,20 @@
   .code-file-preview__actions button {
     padding: 0 8px;
   }
+}
+
+.code-file-preview__pins {
+  display: flex;
+  gap: 2px;
+}
+.code-file-preview__pins button {
+  padding: 0 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: transparent;
+  border-color: transparent;
+}
+.code-file-preview__pins button:first-child:not(:only-child) {
+  background: var(--surface-selected);
+  color: var(--surface-selected-ink);
 }

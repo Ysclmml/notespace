@@ -251,6 +251,7 @@ it("does not close a document edited again while its save is pending", async () 
 it("handles cancelled Save As and a later successful path migration before closing", async () => {
   const { adapter, container } = await setup(false);
   fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "新建" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "新建文本文件" }));
   const view = await waitFor(() => {
     const v = [...container.querySelectorAll<HTMLElement>(".cm-editor")]
@@ -268,10 +269,11 @@ it("handles cancelled Save As and a later successful path migration before closi
       return { path: "/batch/saved.txt", bytesWritten: content.length };
     });
   closeMenu();
-  fireEvent.click(button("全部保存并关闭"));
+  expect(within(dialog()).getAllByRole("button")).toHaveLength(3);
+  fireEvent.click(button("保存并关闭"));
   expect(await within(dialog()).findByRole("alert")).toBeVisible();
   expect(remaining()).toHaveLength(4);
-  fireEvent.click(button("全部保存并关闭"));
+  fireEvent.click(button("保存并关闭"));
   await waitFor(() => expect(remaining()).toHaveLength(0));
   expect(saveAs).toHaveBeenCalledTimes(2);
   expect(adapter.files.get("/batch/saved.txt")).toBe("new draft");

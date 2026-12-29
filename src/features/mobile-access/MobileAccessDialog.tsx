@@ -1,3 +1,5 @@
+import { restoreDialogFocus } from "../../app/shell/dialogFocus";
+import { CloseIcon } from "../../app/shell/icons";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -124,7 +126,7 @@ function MobileAccessDialogContent({
     mountedRef.current = true;
     returnFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeRef.current?.focus();
+    closeRef.current?.focus({ preventScroll: true });
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
@@ -156,7 +158,7 @@ function MobileAccessDialogContent({
       refreshPendingRef.current = false;
       copyPendingRef.current = null;
       window.removeEventListener("keydown", handleKeyDown, true);
-      if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus();
+      restoreDialogFocus(returnFocusRef.current);
     };
   }, []);
 
@@ -223,7 +225,7 @@ function MobileAccessDialogContent({
         aria-describedby={descriptionId}
         aria-labelledby={titleId}
         aria-modal="true"
-        className="mobile-access-dialog"
+        className="dialog-surface mobile-access-dialog"
         ref={dialogRef}
         role="dialog"
       >
@@ -234,12 +236,12 @@ function MobileAccessDialogContent({
           </div>
           <button
             aria-label={labels.close}
-            className="mobile-access-dialog__close"
+            className="dialog-close mobile-access-dialog__close"
             onClick={onClose}
             ref={closeRef}
             type="button"
           >
-            ×
+            <CloseIcon />
           </button>
         </header>
 
@@ -257,6 +259,7 @@ function MobileAccessDialogContent({
             </label>
             <div>
               <input
+                className="dialog-field"
                 aria-describedby={portDescriptionId}
                 aria-invalid={requestedPort === null}
                 aria-label={labels.portTitle}
@@ -329,7 +332,7 @@ function MobileAccessDialogContent({
                 <h3 id={`${titleId}-service`}>{labels.serviceTitle}</h3>
                 <button
                   aria-busy={refreshing}
-                  className="mobile-access-secondary-button"
+                  className="dialog-button"
                   disabled={refreshing || transitionPending}
                   onClick={() => void refresh()}
                   type="button"
@@ -351,7 +354,7 @@ function MobileAccessDialogContent({
                             <code>{address}</code>
                             <button
                               aria-busy={copyStatus === "copying"}
-                              className="mobile-access-copy-button"
+                              className="dialog-button mobile-access-copy-button"
                               disabled={copyResult?.status === "copying"}
                               onClick={() => void copyAddress(address)}
                               type="button"
@@ -409,7 +412,7 @@ function MobileAccessDialogContent({
         <footer className="mobile-access-dialog__footer">
           {canStop || status === "stopping" ? (
             <button
-              className="mobile-access-danger-button"
+              className="dialog-button dialog-button--danger"
               disabled={!canStop}
               onClick={() => void onStop()}
               type="button"
@@ -418,7 +421,7 @@ function MobileAccessDialogContent({
             </button>
           ) : (
             <button
-              className="mobile-access-primary-button"
+              className="dialog-button dialog-button--primary"
               disabled={!canStart}
               onClick={() => {
                 if (requestedPort !== null) void onStart(requestedPort);

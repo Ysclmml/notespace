@@ -1,0 +1,60 @@
+.notebook-shelf {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0 var(--sidebar-inset) 14px;
+  gap: 4px;
+}
+.notebook-shelf > div {
+  grid-column: 1 / -1;
+  padding: 5px 6px 3px;
+  font: 550 12.5px var(--font-ui);
+  color: var(--ink-500);
+}
+.notebook-shelf button {
+  display: grid;
+  min-width: 0;
+  justify-items: center;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 8px 4px 6px;
+  font: 500 12px var(--font-ui);
+  color: var(--ink-700);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+}
+.notebook-shelf button[aria-current] {
+  background: var(--workspace-row);
+  color: var(--surface-selected-ink);
+  font-weight: 600;
+}
+.notebook-shelf small {
+  font-size: 11px;
+  color: var(--ink-500);
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notebook-shelf button:hover {
+  background: var(--surface-hover);
+  color: var(--ink-950);
+}
+.notebook-shelf svg {
+  overflow: hidden;
+  border-radius: 2px 6px 6px 2px;
+  box-shadow:
+    0 2px 4px rgb(16 24 48 / 18%),
+    0 1px 1px rgb(16 24 48 / 12%);
+}
+.notebook-shelf button > span {
+  max-width: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}

@@ -1,0 +1,194 @@
+.note-images {
+  --dialog-width: 804px;
+  padding: 0;
+}
+.note-images[open] {
+  display: flex;
+  flex-direction: column;
+}
+.note-images::backdrop {
+  background: var(--scrim);
+}
+.note-images :is(header, footer, .note-images__filter, .note-images__tools) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.note-images :is(header, footer, .note-images__filter) {
+  padding: 14px 20px;
+}
+.note-images header {
+  padding-bottom: 0;
+}
+.note-images h2 {
+  white-space: nowrap;
+}
+.note-images header span {
+  color: var(--ink-500);
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.note-images button {
+  white-space: nowrap;
+  cursor: pointer;
+}
+.note-images button:not(.primary-button, .dialog-close) {
+  background: transparent;
+  color: var(--ink-700);
+  border: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font: inherit;
+}
+.note-images button:disabled {
+  cursor: default;
+}
+
+.note-images button:not(.primary-button, .dialog-close):enabled:hover {
+  background: var(--surface-hover);
+}
+.note-images .note-images__filter button[aria-pressed="true"],
+.note-images .note-images__list > [data-active="true"] {
+  background: var(--surface-selected);
+  color: var(--surface-selected-ink);
+}
+
+.note-images__body {
+  min-height: 0;
+  height: min(394px, 54vh);
+  display: grid;
+  grid-template-columns: minmax(210px, 40%) 1fr;
+  border-block: 1px solid var(--line-200);
+}
+.note-images__list,
+.note-images aside,
+.note-images__plan {
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+}
+.note-images__list {
+  border-right: 1px solid var(--line-200);
+}
+.note-images__list > div {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  border-radius: 7px;
+  padding-left: 8px;
+}
+.note-images__list input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent-600);
+}
+.note-images__list button:not(.primary-button) {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  color: inherit;
+}
+.note-images__list :is(strong, span) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 550;
+}
+.note-images__list span {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-600);
+}
+.note-images__list [data-issue="true"] span {
+  color: var(--danger-600);
+}
+.note-images__list [data-active="true"] span {
+  color: inherit;
+}
+.note-images aside,
+.note-images__plan {
+  padding: 20px;
+  color: var(--ink-600);
+  overflow-wrap: anywhere;
+}
+.note-images aside > * {
+  display: block;
+  margin-bottom: 7px;
+}
+.note-images aside strong,
+.note-images__plan strong {
+  color: var(--ink-900);
+  font-weight: 550;
+}
+.note-images__plan > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line-200);
+}
+.note-images aside .note-images__sample {
+  display: grid;
+  place-items: center;
+  position: relative;
+  background: var(--surface-hover);
+  border-radius: 8px;
+  height: min(205px, 26vh);
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.note-images__sample img {
+  max-height: min(205px, 26vh);
+  max-width: 100%;
+  object-fit: contain;
+}
+.note-images__sample output {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  padding: 2px 6px;
+  background: var(--paper-0);
+  border-radius: 4px;
+  font-size: 12px;
+}
+.note-images .note-images__tools button:not(.primary-button) {
+  color: var(--accent-600);
+  background: var(--accent-100);
+}
+.note-images footer {
+  justify-content: flex-end;
+}
+.note-images footer .note-images__dir {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  unicode-bidi: plaintext;
+}
+.note-images .primary-button {
+  height: 34px;
+  font-size: 13px;
+  border: 0;
+}
+.note-images__error {
+  color: var(--danger-600);
+  padding: 6px 20px;
+}
+@media (max-width: 620px) {
+  .note-images footer {
+    flex-wrap: wrap;
+  }
+  .note-images .note-images__tools {
+    flex-wrap: wrap;
+  }
+  .note-images__body {
+    grid-template-columns: 48% 1fr;
+  }
+  .note-images .note-images__dir {
+    flex-basis: 100%;
+  }
+}

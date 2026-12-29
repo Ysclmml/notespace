@@ -9,12 +9,28 @@ export function sharedTextChange(before: string, after: string): SharedTextChang
   if (before === after) return null;
   let from = 0;
   const shortest = Math.min(before.length, after.length);
-  while (from < shortest && before[from] === after[from]) from += 1;
+  // Let WebKit compare the unchanged spans in native string operations.
+  const span = 4096;
+  while (from + span <= shortest && after.startsWith(before.slice(from, from + span), from))
+    from += span;
+  while (from < shortest && before.charCodeAt(from) === after.charCodeAt(from)) from += 1;
   // Do not split a UTF-16 surrogate pair when two emoji share their first unit.
   if (from > 0 && /[\uD800-\uDBFF]/.test(before[from - 1] ?? "")) from -= 1;
   let to = before.length;
   let afterTo = after.length;
-  while (to > from && afterTo > from && before[to - 1] === after[afterTo - 1]) {
+  while (
+    to - span >= from &&
+    afterTo - span >= from &&
+    after.startsWith(before.slice(to - span, to), afterTo - span)
+  ) {
+    to -= span;
+    afterTo -= span;
+  }
+  while (
+    to > from &&
+    afterTo > from &&
+    before.charCodeAt(to - 1) === after.charCodeAt(afterTo - 1)
+  ) {
     to -= 1;
     afterTo -= 1;
   }

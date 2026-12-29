@@ -45,6 +45,36 @@ async function renderEditor(value: string) {
   return { view, onChange };
 }
 
+it("restores a lost native range before immediate typing, but yields to a pointer", async () => {
+  const { view, onChange } = await renderEditor("# Heading\n\nReturn here\n");
+  const end = view.state.doc.content.size - 1;
+  const focus = vi.spyOn(view, "focus");
+  const selection = document.getSelection()!;
+  act(() => {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end)));
+    view.focus();
+    // jsdom resets selection after focusin. Simulate WebKit's empty
+    // native selection at focusin with the editor already active.
+    fireEvent.blur(view.dom);
+    selection.removeAllRanges();
+  });
+  focus.mockClear();
+  fireEvent.focusIn(view.dom);
+  expect(focus).toHaveBeenCalledTimes(1);
+  expect(view.posAtDOM(selection.focusNode!, selection.focusOffset)).toBe(end);
+  expect(onChange).not.toHaveBeenCalled();
+
+  act(() => {
+    fireEvent.blur(view.dom);
+    selection.removeAllRanges();
+  });
+  focus.mockClear();
+  fireEvent.pointerDown(view.dom.querySelector("h1")!);
+  fireEvent.focusIn(view.dom);
+  expect(focus).not.toHaveBeenCalled();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it("keeps the first content block stable when composition selections expand and collapse", async () => {
   const { view, onChange } = await renderEditor("# Heading\n\nTyping paragraph\n");
   const heading = view.dom.querySelector("h1")!;
@@ -141,4 +171,16 @@ it("retains native mark insertion, Undo/Redo, gap cursor and drop support", asyn
   const gap = view.state.doc.resolve(rules[1]!);
   act(() => view.dispatch(view.state.tr.setSelection(new GapCursor(gap))));
   expect(view.dom.querySelector(".ProseMirror-gapcursor")).toBeTruthy();
+  expect(view.dom.getAttribute("data-gap-cursor")).toBe("true");
+  act(() => view.focus());
+  expect(view.hasFocus()).toBe(true);
+  act(() => view.dom.blur());
+  expect(view.state.selection).toBeInstanceOf(GapCursor);
+  act(() => {
+    view.focus();
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
+  });
+  expect(view.dom.hasAttribute("data-gap-cursor")).toBe(false);
+  expect(view.dom.querySelector(".ProseMirror-gapcursor")).toBeNull();
+  expect(view.state.doc.eq(original)).toBe(true);
 });

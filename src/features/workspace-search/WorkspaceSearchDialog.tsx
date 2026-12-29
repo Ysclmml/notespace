@@ -1,3 +1,4 @@
+import { restoreDialogFocus } from "../../app/shell/dialogFocus";
 import { useLayoutEffect, useRef } from "react";
 import {
   WorkspaceSearchPanel,
@@ -13,7 +14,7 @@ export function WorkspaceSearchDialog(props: WorkspaceSearchDialogProps) {
     const previous =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     return () => {
-      if (previous?.isConnected) previous.focus({ preventScroll: true });
+      restoreDialogFocus(previous);
     };
   }, []);
   return (
@@ -30,7 +31,12 @@ export function WorkspaceSearchDialog(props: WorkspaceSearchDialogProps) {
         ref={dialogRef}
         role="dialog"
         onKeyDown={(event) => {
-          if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229
+          )
+            return;
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
@@ -39,9 +45,11 @@ export function WorkspaceSearchDialog(props: WorkspaceSearchDialogProps) {
           }
           if (event.key !== "Tab") return;
           const dialog = dialogRef.current;
-          const fields = dialog?.querySelectorAll<HTMLElement>(
-            'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]), [tabindex="0"]',
-          );
+          const fields = Array.from(
+            dialog?.querySelectorAll<HTMLElement>(
+              'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]), [tabindex="0"]',
+            ) ?? [],
+          ).filter((field) => !field.closest("[hidden]"));
           const first = fields?.[0];
           const last = fields?.[fields.length - 1];
           if (!dialog || !first || !last) return;

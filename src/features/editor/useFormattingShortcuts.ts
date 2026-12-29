@@ -10,6 +10,7 @@ export function useFormattingShortcuts() {
 
 export function formattingIsBlocked(event: KeyboardEvent): boolean {
   return Boolean(
+    (!event.metaKey && !event.ctrlKey) ||
     event.isComposing ||
     event.keyCode === 229 ||
     document.querySelector('[role="dialog"][aria-modal="true"], .visual-viewer'),

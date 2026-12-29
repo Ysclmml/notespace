@@ -1,3 +1,9 @@
+import { extractOutline } from "../../features/workspace/outlineModel";
+import {
+  pathAfterRename,
+  renamedNodes,
+  siblingPath,
+} from "../../features/workspace/renameEntry";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
@@ -56,10 +62,25 @@ export type NativeMenuActionId =
   | "window.close"
   | "help.open";
 
-export type WorkspaceNodeKind = "directory" | "markdown" | "text";
+export type WorkspaceNodeKind =
+  "directory" | "markdown" | "text" | "image" | "office" | "other";
 export type DocumentKind = "markdown" | "text";
 
+export interface ReferenceCandidates {
+  readonly paths: readonly string[];
+  readonly skipped: number;
+  readonly skipReasons?: Partial<
+    Record<"budget" | "oversized" | "unsupported" | "unreadable" | "blocked", number>
+  >;
+}
+
+export interface RenamedEntry {
+  readonly path: string;
+  readonly diskRevision?: string | null;
+}
+
 export interface WorkspaceNode {
+  readonly modifiedMs?: number | null;
   readonly name: string;
   readonly path: string;
   readonly relativePath: string;
@@ -124,11 +145,31 @@ export interface LocalFilePreview {
   readonly content: string;
 }
 
+export interface UnusedImage {
+  path: string;
+  size: number;
+  revision: string;
+}
+export interface ImageScan {
+  files: UnusedImage[];
+  documents: number;
+}
+export interface ImageScope {
+  roots: string[];
+  openTexts: string[];
+}
 export interface DesktopAdapter {
+  scanUnusedImages?(scope: ImageScope): Promise<ImageScan>;
+  trashUnusedImages?(scope: ImageScope, files: UnusedImage[]): Promise<number>;
   readonly kind: "tauri" | "demo";
   pickWorkspace(): Promise<WorkspaceSelection | null>;
   pickDocument(): Promise<DocumentSelection | null>;
-  listWorkspace(rootPath: string, showHidden?: boolean): Promise<readonly WorkspaceNode[]>;
+  openWorkspaceAttachment?(workspaceRoot: string, path: string): Promise<void>;
+  listWorkspace(
+    rootPath: string,
+    showHidden?: boolean,
+    includeAttachments?: boolean,
+  ): Promise<readonly WorkspaceNode[]>;
   searchWorkspaces?: WorkspaceSearch;
   checkForUpdate?(): Promise<UpdateCheckResult>;
   getLanShareStatus?(): Promise<LanShareStatus>;
@@ -173,6 +214,30 @@ export interface DesktopAdapter {
     directoryPath: string,
     fileName: string,
   ): Promise<OpenDocumentResult>;
+  duplicateWorkspaceFile?(
+    workspaceRoot: string,
+    path: string,
+    newName: string,
+    expectedRevision?: string,
+  ): Promise<OpenDocumentResult>;
+  renameLinkCandidates?(
+    paths: readonly string[],
+    oldName: string,
+    mentions?: boolean,
+  ): Promise<ReferenceCandidates>;
+  moveWorkspaceMarkdown?(
+    workspaceRoot: string,
+    path: string,
+    destination: string,
+    expectedRevision: string,
+  ): Promise<RenamedEntry>;
+  renameWorkspaceEntry?(
+    workspaceRoot: string,
+    path: string,
+    newName: string,
+    directory: boolean,
+    expectedRevision?: string,
+  ): Promise<RenamedEntry>;
   createWorkspaceFolder?(
     workspaceRoot: string,
     directoryPath: string,
@@ -191,6 +256,16 @@ export interface DesktopAdapter {
   ): Promise<SaveDocumentResult | null>;
   pickImageDirectory?(locale: "zh-CN" | "en-US"): Promise<string | null>;
   hasClipboardImage?(): Promise<boolean>;
+  collectLocalImages?(
+    documentPath: string,
+    directoryPath: string | null,
+    sources: readonly string[],
+    expected?: readonly string[],
+  ): Promise<string[]>;
+  selectLocalImages?(
+    locale: "zh-CN" | "en-US",
+    droppedNames?: readonly string[],
+  ): Promise<string[]>;
   saveClipboardImage(
     documentPath: string,
     directoryPath?: string,
@@ -292,8 +367,16 @@ export class TauriDesktopAdapter implements DesktopAdapter {
     return invoke<DocumentSelection | null>("pick_document");
   }
 
-  listWorkspace(rootPath: string, showHidden = false) {
-    return invoke<WorkspaceNode[]>("list_workspace", { rootPath, showHidden });
+  openWorkspaceAttachment(workspaceRoot: string, path: string) {
+    return invoke<void>("open_workspace_attachment", { workspaceRoot, path });
+  }
+
+  listWorkspace(rootPath: string, showHidden = false, includeAttachments = false) {
+    return invoke<WorkspaceNode[]>("list_workspace", {
+      rootPath,
+      showHidden,
+      ...(includeAttachments ? { includeAttachments } : {}),
+    });
   }
 
   openDocument(path: string) {
@@ -322,6 +405,14 @@ export class TauriDesktopAdapter implements DesktopAdapter {
     return invoke<void>("reveal_in_file_manager", { path });
   }
 
+  scanUnusedImages({ roots, openTexts }: ImageScope) {
+    return invoke<ImageScan>("scan_unused_images", { roots, openTexts });
+  }
+
+  trashUnusedImages({ roots, openTexts }: ImageScope, files: UnusedImage[]) {
+    return invoke<number>("trash_unused_images", { roots, openTexts, files });
+  }
+
   moveWorkspaceEntryToTrash(workspaceRoot: string, path: string) {
     return invoke<void>("move_workspace_entry_to_trash", { workspaceRoot, path });
   }
@@ -331,6 +422,58 @@ export class TauriDesktopAdapter implements DesktopAdapter {
       workspaceRoot,
       directoryPath,
       fileName,
+    });
+  }
+
+  duplicateWorkspaceFile(
+    workspaceRoot: string,
+    path: string,
+    newName: string,
+    expectedRevision?: string,
+  ) {
+    return invoke<OpenDocumentResult>("duplicate_workspace_file", {
+      workspaceRoot,
+      path,
+      newName,
+      expectedRevision,
+    });
+  }
+
+  renameLinkCandidates(paths: readonly string[], oldName: string, mentions?: boolean) {
+    return invoke<ReferenceCandidates>("rename_link_candidates", {
+      paths,
+      oldName,
+      mentions,
+    });
+  }
+
+  moveWorkspaceMarkdown(
+    workspaceRoot: string,
+    path: string,
+    destination: string,
+    expectedRevision: string,
+  ) {
+    return invoke<RenamedEntry>("move_workspace_markdown", {
+      workspaceRoot,
+      path,
+      destination,
+      expectedRevision,
+    });
+  }
+
+  renameWorkspaceEntry(
+    workspaceRoot: string,
+    path: string,
+    newName: string,
+    directory: boolean,
+    expectedRevision?: string,
+  ) {
+    return invoke<RenamedEntry>("rename_workspace_entry", {
+      workspaceRoot,
+      path,
+      newName,
+      directory,
+      expectedRevision,
     });
   }
 
@@ -368,6 +511,24 @@ export class TauriDesktopAdapter implements DesktopAdapter {
 
   pickImageDirectory(locale: "zh-CN" | "en-US") {
     return invoke<string | null>("pick_image_directory", { locale });
+  }
+
+  collectLocalImages(
+    documentPath: string,
+    directoryPath: string | null,
+    sources: readonly string[],
+    expected?: readonly string[],
+  ) {
+    return invoke<string[]>("collect_local_images", {
+      documentPath,
+      directoryPath,
+      sources,
+      expected,
+    });
+  }
+
+  selectLocalImages(locale: "zh-CN" | "en-US", droppedNames?: readonly string[]) {
+    return invoke<string[]>("select_local_images", { locale, droppedNames });
   }
 
   hasClipboardImage() {
@@ -545,6 +706,12 @@ export class DemoDesktopAdapter implements DesktopAdapter {
   readonly kind = "demo" as const;
   private readonly documents = new Map(demoDocuments);
   private tree: readonly WorkspaceNode[] = demoTree;
+  async inspectDocuments(paths: readonly string[]): Promise<DocumentInspection[]> {
+    return paths.map((path) => ({
+      path,
+      status: this.documents.has(path) ? "present" : "missing",
+    }));
+  }
 
   searchWorkspaces: WorkspaceSearch = async (
     workspaces,
@@ -589,7 +756,8 @@ export class DemoDesktopAdapter implements DesktopAdapter {
       const visit = (nodes: readonly WorkspaceNode[]) => {
         for (const node of nodes) {
           if (node.children) visit(node.children);
-          if (node.kind === "directory" || seen.has(node.path)) continue;
+          if ((node.kind !== "markdown" && node.kind !== "text") || seen.has(node.path))
+            continue;
           seen.add(node.path);
           if (pathMatcher && !pathMatcher.test(node.relativePath.replaceAll("\\", "/"))) {
             continue;
@@ -597,7 +765,17 @@ export class DemoDesktopAdapter implements DesktopAdapter {
           const text = this.documents.get(node.path);
           if (text === undefined) continue;
           searchedFiles++;
-          for (const [line, snippet] of text.split("\n").entries()) {
+          const lines = text.split("\n");
+          const headings = node.kind === "markdown" ? extractOutline(text) : [];
+          let heading = -1;
+          const context = (line: number, step: number): [number, string] | undefined => {
+            for (let i = 1; i <= 3; i++) {
+              const index = line + step * i;
+              if (lines[index]?.trim()) return [index + 1, lines[index]!.slice(0, 240)];
+            }
+          };
+          for (const [line, snippet] of lines.entries()) {
+            if (headings[heading + 1]?.line === line + 1) heading++;
             const match = [...snippet.matchAll(contentMatcher)].find(
               (candidate) => candidate[0].length > 0,
             );
@@ -610,6 +788,9 @@ export class DemoDesktopAdapter implements DesktopAdapter {
               column: match.index + 1,
               matchLength: match[0].length,
               snippet,
+              heading: headings[heading]?.title.slice(0, 240),
+              before: context(line, -1),
+              after: context(line, 1),
               snippetMatchStart: match.index,
               snippetMatchEnd: match.index + match[0].length,
             });
@@ -724,6 +905,47 @@ export class DemoDesktopAdapter implements DesktopAdapter {
       relativePath: path.slice(workspaceRoot.length + 1),
     });
     return this.openDocument(path);
+  }
+
+  async duplicateWorkspaceFile(root: string, path: string, name: string) {
+    const parent = path.slice(0, path.lastIndexOf("/"));
+    const original = await this.openDocument(path);
+    if (original.status === "blocked" || path.split(".").at(-1) !== name.split(".").at(-1))
+      throw new Error("Invalid copy");
+    const copy = await this.createWorkspaceTextFile(root, parent, name);
+    this.documents.set(copy.path, original.content);
+    return this.openDocument(copy.path);
+  }
+
+  async renameWorkspaceEntry(
+    workspaceRoot: string,
+    path: string,
+    newName: string,
+    directory: boolean,
+  ): Promise<RenamedEntry> {
+    const node = this.findNode(path);
+    const parent = path.slice(0, path.lastIndexOf("/"));
+    this.validateCreationDirectory(workspaceRoot, parent);
+    if (
+      !node ||
+      (node.kind === "directory") !== directory ||
+      !newName.trim() ||
+      /[/\\:\0]/u.test(newName) ||
+      newName === "." ||
+      newName === ".."
+    )
+      throw new Error("Invalid name");
+    const to = siblingPath(path, newName);
+    if (path !== to && (this.findNode(to) || this.documents.has(to)))
+      throw Object.assign(new Error("Name already in use"), { code: "alreadyExists" });
+    this.tree = renamedNodes(this.tree, path, to);
+    for (const [old, content] of [...this.documents]) {
+      const next = pathAfterRename(old, path, to);
+      if (next === old) continue;
+      this.documents.delete(old);
+      this.documents.set(next, content);
+    }
+    return { path: to };
   }
 
   async createWorkspaceFolder(

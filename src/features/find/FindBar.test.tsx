@@ -7,13 +7,15 @@ import { findTextMatches, type PageFindTarget } from "./pageFind";
 import { usePageFind } from "./usePageFind";
 
 function FindHarness({
+  request = 1,
   readOnly = false,
   target,
 }: {
   readonly readOnly?: boolean;
+  readonly request?: number;
   readonly target: PageFindTarget;
 }) {
-  const find = usePageFind(1);
+  const find = usePageFind(request);
   const { targetRef, refresh } = find;
   useEffect(() => {
     targetRef.current = target;
@@ -35,6 +37,24 @@ function findTarget(): PageFindTarget {
 }
 
 describe("FindBar reading mode", () => {
+  it("opens empty without a document pass and only navigates on an explicit search", async () => {
+    const target = findTarget();
+    const matches = vi.spyOn(target, "matches");
+    const { rerender } = render(<FindHarness target={target} />);
+    const input = await screen.findByRole("textbox", { name: "Find in page" });
+    expect(matches).not.toHaveBeenCalled();
+    expect(target.highlight).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "read" } });
+    expect(target.highlight).toHaveBeenLastCalledWith(expect.any(Array), 0, true);
+    fireEvent.keyDown(input, { key: "Escape" });
+    rerender(<FindHarness target={target} request={2} />);
+    const reopened = await screen.findByRole("textbox", { name: "Find in page" });
+    expect(reopened).toHaveValue("read");
+    expect(target.highlight).toHaveBeenLastCalledWith(expect.any(Array), 0, false);
+    fireEvent.keyDown(reopened, { key: "Enter" });
+    expect(target.highlight).toHaveBeenLastCalledWith(expect.any(Array), 1, true);
+  });
+
   it("keeps query editing, result navigation and close without replacement controls", async () => {
     const target = findTarget();
     render(<FindHarness readOnly target={target} />);

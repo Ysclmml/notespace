@@ -120,6 +120,301 @@ function renderTree(
 }
 
 describe("WorkspaceTree", () => {
+  it("applies the document filter to descendants and only filters the tree", () => {
+    const onModeChange = vi.fn();
+    const { onOpen } = renderTree(undefined, undefined, "zh-CN", {
+      rootName: "Workspace",
+      nodes: nestedNodes,
+      mode: "markdown",
+      onModeChange,
+    });
+    const root = screen.getByRole("button", { name: "折叠工作区 · Workspace" });
+    fireEvent.contextMenu(root);
+    const sortMenu = screen.getByRole("menuitem", { name: "排序与显示" });
+    expect(sortMenu).toHaveAttribute("aria-description", "仅文档");
+    fireEvent.click(sortMenu);
+    expect(
+      screen.getByRole("menuitemradio", { name: "仅文档", checked: true }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "全部文件" }));
+    expect(onModeChange).toHaveBeenCalledWith("/workspace", "all");
+    fireEvent.keyDown(root, { key: "/" });
+    const input = screen.getByLabelText("筛选文件树");
+    fireEvent.change(input, { target: { value: "worker" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(screen.queryByText("worker.py")).toBeNull();
+    fireEvent.change(input, { target: { value: "guide" } });
+    expect(screen.getByRole("button", { name: "guide.md" })).toBeVisible();
+  });
+
+  it("distinguishes document types and the root containing the open note", () => {
+    const pairs = [
+      ["markdown", "Guide.md", "markdown"],
+      ["office", "plan.XLSX", "sheet"],
+      ["office", "plan.docx", "document"],
+      ["office", "plan.pdf", "pdf"],
+      ["office", "plan.PPTX", "slides"],
+      ["text", "example.TXT", "text"],
+      ["text", "main.java", "java"],
+      ["text", "app.yml", "yaml"],
+      ["text", "pom.XML", "xml"],
+      ["text", "index.ts", "ts"],
+      ["text", "schema.sql", "sql"],
+      ["text", "form.json", "json"],
+      ["image", "photo.png", "image"],
+      ["other", "one.zip", "archive"],
+    ] as const;
+    const { container } = renderTree(undefined, undefined, "zh-CN", {
+      mode: "all",
+      rootName: "Workspace",
+      nestedRoots: ["/workspace", "/sibling"],
+      activePath: "/workspace/Guide.md",
+      nodes: pairs.map(([kind, name]) => ({
+        kind,
+        name,
+        path: "/workspace/" + name,
+        relativePath: name,
+      })),
+    });
+    expect(container.querySelector(".workspace-tree__root-kind")).toHaveTextContent(
+      "本文所属",
+    );
+    for (const [, name, symbol] of pairs) {
+      expect(screen.getByRole("button", { name }).querySelector("svg")).toHaveAttribute(
+        "data-symbol",
+        symbol,
+      );
+    }
+  });
+
+  it("routes attachments outside the editor and retains the hidden-file preference", () => {
+    const onAttachment = vi.fn();
+    const onAttachmentHint = vi.fn();
+    const attachments: WorkspaceNode[] = (
+      ["image", "office", "other", "other"] as const
+    ).map((kind, i) => {
+      const name = ["photo.png", "notes.pdf", "data.bin", ".hidden"][i]!;
+      return { kind, name, path: "/workspace/" + name, relativePath: name };
+    });
+    const { onOpen } = renderTree(undefined, undefined, "zh-CN", {
+      rootName: "Workspace",
+      nodes: attachments,
+      mode: "all",
+      onAttachment,
+      onAttachmentHint,
+    });
+    expect(screen.queryByText(".hidden")).toBeNull();
+    fireEvent.click(screen.getByText("photo.png"), { detail: 1 });
+    fireEvent.click(screen.getByText("notes.pdf"), { detail: 1 });
+    expect(onAttachment).toHaveBeenCalledTimes(1);
+    expect(onAttachmentHint).toHaveBeenCalledExactlyOnceWith(true);
+    fireEvent.doubleClick(screen.getByText("notes.pdf"));
+    expect(onAttachmentHint).toHaveBeenLastCalledWith(false);
+    fireEvent.doubleClick(screen.getByText("data.bin"));
+    expect(onAttachment.mock.calls).toEqual(attachments.slice(0, 3).map((n) => [n]));
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("temporarily reveals matching descendants, preserves folds and respects IME", () => {
+    const { onOpen } = renderTree(undefined, undefined, "zh-CN", {
+      rootName: "Workspace",
+      nodes: nestedNodes,
+    });
+    const root = screen.getByRole("button", { name: "折叠工作区 · Workspace" });
+    fireEvent.keyDown(root, { key: "/" });
+    const field = screen.getByLabelText("筛选文件树");
+    fireEvent.change(field, { target: { value: "WORKER" } });
+    expect(screen.queryByRole("button", { name: "guide.md" })).toBeNull();
+    expect(screen.getByText("worker.py")).toBeVisible();
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onOpen).toHaveBeenCalledWith("/workspace/docs/projects/specs/worker.py");
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByText("worker.py")).toBeNull();
+    expect(screen.getByRole("button", { name: "guide.md" })).toBeVisible();
+    expect(root).toHaveFocus();
+  });
+
+  it("sorts siblings numerically or by modification, collapses folders and submits a copy", async () => {
+    const onDuplicate = vi.fn(async () => undefined);
+    const files = [10, 2].map((i) => ({
+      kind: "markdown" as const,
+      name: i + ".md",
+      relativePath: i + ".md",
+      path: "/workspace/" + i + ".md",
+      modifiedMs: i,
+    }));
+    const { container } = renderTree(undefined, undefined, "zh-CN", {
+      rootName: "Root",
+      nodes: [...files, ...nodes],
+      onDuplicate,
+    });
+    const names = () =>
+      [...container.querySelectorAll("[data-tree-index]")].map((r) => r.textContent);
+    expect(names()).toEqual(["docs", "guide.md", "2.md", "10.md"]);
+    const menu = () => fireEvent.contextMenu(screen.getByText("Root"));
+    menu();
+    const sort = screen.getByRole("menuitem", { name: "排序与显示" });
+    expect(screen.queryByText("最近修改优先")).toBeNull();
+    fireEvent.keyDown(sort, { key: "ArrowRight" });
+    expect(screen.getByText("按名称排序")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(sort).toHaveFocus();
+    fireEvent.click(sort);
+    fireEvent.click(screen.getByText("最近修改优先"));
+    expect(screen.getByText("Root").closest("button")).toHaveFocus();
+    menu();
+    fireEvent.click(screen.getByText("排序与显示"));
+    fireEvent.click(screen.getByText("折叠所有目录"));
+    expect(names()).toEqual(["docs", "10.md", "2.md"]);
+    fireEvent.contextMenu(screen.getByRole("button", { name: "10.md" }));
+    fireEvent.click(screen.getByText("创建副本…"));
+    const input = screen.getByRole("textbox");
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() => expect(onDuplicate).toHaveBeenCalledWith(files[0], "10 copy.md"));
+  });
+
+  it("shares the icon column between sibling directories and files at each depth", () => {
+    const { container } = render(selectionTree());
+    const row = (name: string) => screen.getByRole("button", { name });
+    const indent = (el: HTMLElement) => el.style.getPropertyValue("--tree-indent");
+    const file = container.querySelector<HTMLElement>(".workspace-tree__row--markdown")!;
+    expect(indent(file)).toBeTruthy();
+    expect(indent(row("projects"))).toBe(indent(file));
+    expect(indent(row("docs"))).not.toBe(indent(file));
+    fireEvent.click(row("projects"));
+    expect(indent(row("projects"))).toBe(indent(file));
+    expect(indent(row("specs"))).not.toBe(indent(file));
+  });
+
+  it("keeps separate indent columns for deep package paths and identifies file types", () => {
+    const names = [
+      "services",
+      "api-sample",
+      "src",
+      "main",
+      "java",
+      "com",
+      "example",
+      "api",
+      "sample",
+      "boot",
+    ];
+    let layer: WorkspaceNode[] = [
+      {
+        name: "Sample.java",
+        kind: "text",
+        path: "/workspace/" + names.join("/") + "/Sample.java",
+        relativePath: names.join("/") + "/Sample.java",
+      },
+    ];
+    for (let i = names.length - 1; i >= 0; i--) {
+      const path = names.slice(0, i + 1).join("/");
+      layer = [
+        {
+          name: names[i]!,
+          kind: "directory",
+          path: "/workspace/" + path,
+          relativePath: path,
+          children: layer,
+        },
+      ];
+    }
+    const { container } = renderTree(undefined, undefined, "zh-CN", { nodes: layer });
+    for (const name of names.slice(1))
+      fireEvent.click(screen.getByRole("button", { name }));
+    const rows = Array.from(
+      container.querySelectorAll<HTMLElement>(".workspace-tree__row"),
+    );
+    expect(rows).toHaveLength(11);
+    const offsets = rows.map((row) =>
+      Number.parseFloat(row.style.getPropertyValue("--tree-indent")),
+    );
+    expect(offsets.every((offset, i) => i === 0 || offset > offsets[i - 1]!)).toBe(true);
+    expect(
+      new Set(
+        rows.flatMap((row) =>
+          Array.from(row.querySelectorAll("[data-tone]"), (icon) =>
+            icon.getAttribute("data-tone"),
+          ),
+        ),
+      ).size,
+    ).toBeGreaterThan(1);
+    expect(rows.at(-1)?.querySelector("svg")).toHaveAttribute("data-symbol", "java");
+  });
+  it("keeps manual folds on remount, moving with arrows does not open a note", () => {
+    const views = new Map();
+    const show = () =>
+      renderTree(undefined, undefined, "zh-CN", {
+        views,
+        activePath: "/workspace/docs/guide.md",
+      });
+    const one = show();
+    fireEvent.click(one.getByText("docs"));
+    one.unmount();
+    const two = show();
+    const folder = two.getByRole("button", { name: "docs" });
+    expect(folder).toHaveAttribute("aria-expanded", "false");
+    fireEvent.keyDown(folder, { key: "ArrowRight" });
+    fireEvent.keyDown(folder, { key: "ArrowRight" });
+    expect(document.activeElement).toHaveTextContent("guide.md");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(folder).toHaveFocus();
+    expect(two.onOpen).not.toHaveBeenCalled();
+  });
+  it("keeps large directories bounded while navigating to the last row and back", () => {
+    const large = Array.from({ length: 3008 }, (_, i) => ({
+      kind: "markdown" as const,
+      name: i + ".md",
+      path: "/workspace/" + i + ".md",
+      relativePath: i + ".md",
+    }));
+    const { container, getByRole, onOpen } = renderTree(undefined, undefined, "zh-CN", {
+      nodes: large,
+      activePath: "/workspace/2500.md",
+    });
+    expect(container.querySelectorAll(".workspace-tree__row").length).toBeLessThan(150);
+    expect(getByRole("button", { name: "2500.md" })).toBeVisible();
+    fireEvent.keyDown(getByRole("button", { name: "0.md" }).closest("button")!, {
+      key: "End",
+    });
+    expect(document.activeElement).toHaveTextContent("3007.md");
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith("/workspace/3007.md");
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    expect(document.activeElement).toHaveTextContent("0.md");
+  });
+  it("renames a child with F2 or the menu, retaining extensions and handling a rejected name", async () => {
+    const onRename = vi
+      .fn(async (_node: WorkspaceNode, name: string) => "/workspace/" + name)
+      .mockRejectedValueOnce(new Error("同名冲突"));
+    const onCopyPath = vi.fn();
+    const { onOpen } = renderTree(undefined, undefined, "zh-CN", { onRename, onCopyPath });
+    fireEvent.keyDown(screen.getByRole("button", { name: "guide.md" }), { key: "F2" });
+    const input = screen.getByRole<HTMLInputElement>("textbox", { name: "重命名" });
+    expect(input.selectionEnd).toBe(5);
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    fireEvent.change(input, { target: { value: "资料" } });
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("同名冲突");
+    expect(onRename).toHaveBeenCalledWith(nodes[0]?.children?.[0], "资料.md");
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.contextMenu(screen.getByRole("button", { name: "guide.md" }));
+    fireEvent.click(screen.getByText("复制相对路径"));
+    expect(onCopyPath).toHaveBeenCalledWith("docs/guide.md");
+    fireEvent.contextMenu(screen.getByText("docs"));
+    fireEvent.click(screen.getByText("重命名"));
+    const folder = screen.getByRole<HTMLInputElement>("textbox", { name: "重命名" });
+    fireEvent.change(folder, { target: { value: "笔记.v1" } });
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(onRename).toHaveBeenLastCalledWith(nodes[0], "笔记.v1");
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   afterEach(() => vi.restoreAllMocks());
 
   it("offers add/remove favorite only for files without opening or removing the file", () => {
@@ -273,6 +568,7 @@ describe("WorkspaceTree", () => {
           nodes={nodes}
           onOpen={vi.fn()}
           onShowHiddenChange={onShowHiddenChange}
+          nestedRoots={["/workspace", "/other"]}
           rootName="Workspace"
           rootPath="/workspace"
           showHidden={showHidden}
@@ -285,6 +581,8 @@ describe("WorkspaceTree", () => {
     expect(within(root).getByText("工作区")).toBeInTheDocument();
     expect(root).toHaveAttribute("aria-expanded", "true");
     fireEvent.contextMenu(root);
+    expect(within(screen.getByRole("menu")).getByText("Workspace")).toBeVisible();
+    fireEvent.click(screen.getByText("排序与显示"));
     const checkbox = screen.getByRole("menuitemcheckbox", { name: "显示隐藏文件和文件夹" });
     expect(checkbox).toHaveAttribute("aria-checked", "false");
     fireEvent.click(checkbox);
@@ -292,9 +590,12 @@ describe("WorkspaceTree", () => {
 
     rerender(view(true));
     fireEvent.contextMenu(container.querySelector(".workspace-tree")!);
+    fireEvent.click(screen.getByText("排序与显示"));
     const checked = screen.getByRole("menuitemcheckbox", { name: "显示隐藏文件和文件夹" });
     expect(checked).toHaveAttribute("aria-checked", "true");
-    expect(checked.querySelector(".workspace-tree__menu-check")).toHaveTextContent("✓");
+    expect(
+      checked.querySelector("svg.workspace-tree__menu-check path"),
+    ).toBeInTheDocument();
     fireEvent.click(checked);
     expect(onShowHiddenChange).toHaveBeenLastCalledWith("/workspace", false);
 
@@ -561,6 +862,8 @@ describe("WorkspaceTree", () => {
       this: HTMLElement,
     ) {
       if (this.classList.contains("sidebar__body")) return new DOMRect(0, 100, 250, 300);
+      if (this.classList.contains("workspace-tree__root-header"))
+        return new DOMRect(0, 100, 240, 36);
       if (this.getAttribute("aria-current") === "page")
         return new DOMRect(0, rowTop, 240, 30);
       return bounds.call(this);
@@ -586,13 +889,14 @@ describe("WorkspaceTree", () => {
     rerender(view(nestedPath));
     expect(scroller.scrollTop).toBe(280);
 
-    rowTop = 50;
+    // The item is inside the scrollport but behind the pinned workspace name.
+    rowTop = 108;
     rerender(view(guidePath));
-    expect(scroller.scrollTop).toBe(230);
+    expect(scroller.scrollTop).toBe(252);
 
     rowTop = 800;
     rerender(view(guidePath, structuredClone(nestedNodes)));
-    expect(scroller.scrollTop).toBe(230);
+    expect(scroller.scrollTop).toBe(252);
     expect(outer.scrollTop).toBe(75);
     expect(screen.getByRole("textbox", { name: "Editor" })).toHaveFocus();
   });
@@ -915,7 +1219,7 @@ describe("WorkspaceTree", () => {
     fireEvent.contextMenu(folder, { clientX: 24, clientY: 40 });
     expect(screen.getByRole("menuitem", { name: "展开文件夹" })).toBeVisible();
     fireEvent.click(screen.getByRole("menuitem", { name: "查找文件…" }));
-    expect(onQuickOpen).toHaveBeenCalledOnce();
+    expect(onQuickOpen).toHaveBeenCalledExactlyOnceWith("/workspace/docs");
   });
 
   it("uses concise platform-specific file manager labels", () => {
@@ -927,4 +1231,32 @@ describe("WorkspaceTree", () => {
     });
     expect(screen.getByRole("menuitem", { name: "在 Finder 中显示" })).toBeVisible();
   });
+});
+
+it("favorites only direct Markdown children on explicit folder action", () => {
+  const onFavoriteFolder = vi.fn();
+  const { onOpen } = renderTree(undefined, undefined, "zh-CN", {
+    onFavoriteFolder,
+    nodes: nestedNodes,
+  });
+  fireEvent.contextMenu(screen.getByText("docs"));
+  fireEvent.click(screen.getByText("收藏本层 Markdown"));
+  expect(onFavoriteFolder).toHaveBeenCalledExactlyOnceWith(["/workspace/docs/guide.md"]);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+it("shortens only unambiguous visible note titles and retains the full accessible names", () => {
+  const tree = ["Guide.md", "guide.markdown", "开头.md", ".hidden.md", "spec.md.md"].map(
+    (name) => ({
+      name,
+      path: "/workspace/" + name,
+      relativePath: name,
+      kind: "markdown" as const,
+    }),
+  );
+  renderTree(undefined, undefined, "zh-CN", { nodes: tree, showHidden: true });
+  for (const { name } of tree) {
+    const file = screen.getByRole("button", { name });
+    expect(Boolean(file.querySelector(".note-extension"))).toBe(name === "开头.md");
+  }
 });

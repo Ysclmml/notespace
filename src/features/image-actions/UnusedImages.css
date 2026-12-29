@@ -1,0 +1,40 @@
+.unused-images__path {
+  margin: 4px 20px 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+  color: var(--ink-600);
+  font-size: 13px;
+}
+.unused-images .note-images__list > [data-active="true"][data-checked="false"] {
+  color: var(--ink-900);
+  background: var(--surface-hover);
+}
+.unused-images .note-images__list > [data-checked="true"] {
+  background: var(--surface-selected);
+  color: var(--surface-selected-ink);
+}
+.unused-images .note-images__list button[aria-current] strong {
+  font-weight: 650;
+}
+.unused-images footer > span {
+  margin-right: auto;
+  color: var(--ink-600);
+  font-size: 12px;
+}
+.unused-images .note-images__plan > div {
+  grid-template-columns: 1fr auto;
+}
+.unused-images .note-images__plan + footer .primary-button {
+  background: var(--danger-600);
+  color: white;
+}
+.unused-images :is(button, input):disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.unused-images .note-images__list input {
+  flex: none;
+}

@@ -15,6 +15,88 @@ const MAX_FILE_FILTER_CHARS: usize = 256;
 const MAX_PATH_BYTES: usize = 16 * 1024;
 const SNIPPET_CHARS: usize = 240;
 
+// Keep only a borrowed section label. Never send another copy of the document
+// or rescan from the beginning for each match.
+#[derive(Default)]
+struct Section<'a> {
+    title: Option<&'a str>,
+    fence: Option<&'a str>,
+    math: Option<&'static str>,
+}
+// Only a closed leading block with YAML-like content is metadata. Search its
+// physical lines as usual but never turn field names or comments into headings.
+fn metadata_lines(text: &str) -> usize {
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return 0;
+    }
+    let mut fields = false;
+    for (i, line) in lines.enumerate() {
+        if matches!(line.trim_end(), "---" | "...") {
+            return if fields { i + 2 } else { 0 };
+        }
+        if !line.starts_with([' ', '\t', '#']) {
+            fields |= line.starts_with("- ")
+                || line.starts_with("%YAML")
+                || (line.starts_with('{') && line.trim_end().ends_with('}'))
+                || line.split_once(':').is_some_and(|(k, v)| {
+                    !k.is_empty() && (v.is_empty() || v.starts_with([' ', '\t']))
+                });
+        }
+    }
+    0
+}
+impl<'a> Section<'a> {
+    fn observe(&mut self, line: &'a str, next: Option<&str>) {
+        let s = line.trim_start_matches(' ');
+        if line.len() - s.len() > 3 {
+            return;
+        }
+        if let Some(marker) = self.fence {
+            if s.starts_with(marker)
+                && s.trim_end()
+                    .trim_matches(marker.as_bytes()[0] as char)
+                    .is_empty()
+            {
+                self.fence = None;
+            }
+            return;
+        }
+        if let Some(end) = self.math {
+            if s.trim_end() == end {
+                self.math = None;
+            }
+            return;
+        }
+        if matches!(s.trim_end(), "$$" | "\\[") {
+            self.math = Some(if s.trim_end() == "$$" { "$$" } else { "\\]" });
+        } else if s.starts_with("~~~") || s.starts_with("```") {
+            let n = s.bytes().take_while(|&c| c == s.as_bytes()[0]).count();
+            self.fence = Some(&s[..n]);
+        } else if s.starts_with('#') {
+            let end = s.bytes().take_while(|&c| c == b'#').count();
+            let rest = &s[end..];
+            if end <= 6 && rest.starts_with([' ', '\t']) && !rest.trim().is_empty() {
+                let title = rest.trim();
+                let clean = title.trim_end_matches('#');
+                self.title = Some(if clean.ends_with([' ', '\t']) {
+                    clean.trim_end()
+                } else {
+                    title
+                });
+            }
+        } else if !s.is_empty()
+            && !s.starts_with(['-', '=', '>', '|', '\t'])
+            && next.is_some_and(|n| {
+                let n = n.trim();
+                !n.is_empty() && (n.trim_matches('=').is_empty() || n.trim_matches('-').is_empty())
+            })
+        {
+            self.title = Some(s.trim());
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSearchRoot {
@@ -33,8 +115,11 @@ pub struct WorkspaceSearchMatch {
     pub column: usize,
     pub match_length: usize,
     pub snippet: String,
+    pub heading: Option<String>,
     pub snippet_match_start: usize,
     pub snippet_match_end: usize,
+    pub before: Option<(usize, String)>,
+    pub after: Option<(usize, String)>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -274,7 +359,19 @@ impl SearchScan {
             return;
         };
         self.response.searched_files += 1;
-        for (index, line) in text.lines().enumerate() {
+        let mut lines = text.lines().enumerate();
+        let mut previous = None;
+        let markdown = super::is_markdown_path(path);
+        let mut section = Section::default();
+        let metadata = if markdown { metadata_lines(&text) } else { 0 };
+        while let Some((index, line)) = lines.next() {
+            if markdown && index >= metadata {
+                section.observe(line, lines.clone().next().map(|(_, text)| text));
+            }
+            let before = previous;
+            if !line.trim().is_empty() {
+                previous = Some((index, line));
+            }
             let Some(found) = matcher.first_non_empty(line) else {
                 continue;
             };
@@ -293,8 +390,17 @@ impl SearchScan {
                 column: line[..found.start].encode_utf16().count() + 1,
                 match_length: line[found.start..found.end].encode_utf16().count(),
                 snippet: snippet.text,
+                heading: section.title.map(context_line),
                 snippet_match_start: snippet.match_start,
                 snippet_match_end: snippet.match_end,
+                before: before
+                    .filter(|(i, _)| index - i <= 3)
+                    .map(|(i, s)| (i + 1, context_line(s))),
+                after: lines
+                    .clone()
+                    .take(3)
+                    .find(|(_, s)| !s.trim().is_empty())
+                    .map(|(i, s)| (i + 1, context_line(s))),
             });
         }
     }
@@ -433,6 +539,16 @@ struct SearchSnippet {
     match_end: usize,
 }
 
+// Bound context independently of match size. Never return a whole adjacent long line.
+fn context_line(line: &str) -> String {
+    let mut chars = line.chars();
+    let mut snippet: String = chars.by_ref().take(SNIPPET_CHARS).collect();
+    if chars.next().is_some() {
+        snippet.push('…');
+    }
+    snippet
+}
+
 fn make_snippet(line: &str, found: MatchSpan) -> SearchSnippet {
     let chars_before_match = line[..found.start].chars().count();
     let start = chars_before_match.saturating_sub(60);
@@ -520,9 +636,21 @@ mod tests {
         assert_eq!(result.searched_files, 1);
         assert_eq!(result.matches.len(), 2);
         assert_eq!(result.matches[0].line, 2);
+        assert_eq!(result.matches[0].heading.as_deref(), Some("Demo"));
         assert_eq!(result.matches[0].column, 7);
         assert_eq!(result.matches[0].match_length, 5);
         assert_eq!(result.matches[0].snippet, "😀 中文 HELLO hello");
+        assert_eq!(result.matches[0].before, Some((1, "# Demo".into())));
+        assert_eq!(result.matches[0].after, Some((3, "hello .*".into())));
+        assert!(result.matches[1].after.is_none());
+        fixture.write("context.md", "section\n\nneedle\n \n\nnext\n");
+        let context = fixture.search("needle", false);
+        assert_eq!(context.matches[0].before, Some((1, "section".into())));
+        assert_eq!(context.matches[0].after, Some((6, "next".into())));
+        assert_eq!(
+            context_line(&"文".repeat(999)).chars().count(),
+            SNIPPET_CHARS + 1
+        );
         assert_eq!(result.matches[0].relative_path, "学习.md");
         assert!(!result.truncated);
         let exact = fixture.search("HELLO", true);
@@ -531,6 +659,21 @@ mod tests {
         assert_eq!(fixture.search("中文", false).matches[0].match_length, 2);
         assert_eq!(fixture.search(".*", false).matches.len(), 1);
         assert_eq!(fixture.search("absent", false).matches.len(), 0);
+    }
+
+    #[test]
+    fn search_ignores_metadata_code_and_math_when_naming_sections() {
+        let fixture = Fixture::new();
+        fixture.write("a.md","---\n# skip\ntitle: hit\n---\n\nhit\n\nTitle\n===\n~~~\n# ignored\n~~~\n$$\n# ignored\n$$\nhit\n## Last ##\nhit");
+        let result = fixture.search("hit", false);
+        assert_eq!(
+            result
+                .matches
+                .iter()
+                .map(|m| m.heading.as_deref())
+                .collect::<Vec<_>>(),
+            [None, None, Some("Title"), Some("Last")]
+        );
     }
 
     #[test]

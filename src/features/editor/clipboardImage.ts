@@ -2,7 +2,47 @@
  * Only detect the clipboard representation here. The desktop host reads the
  * pixels, so WebKit does not need to expose a File or image bytes to JavaScript.
  */
-export type ClipboardImagePasteKind = "image" | "native-fallback";
+export type ClipboardImagePasteKind = "image" | "native-fallback" | LocalImageRequest;
+
+export interface LocalImageRequest {
+  readonly droppedNames?: readonly string[];
+}
+
+export const INSERT_LOCAL_IMAGE = "notespace:insert-local-image";
+
+export function installLocalImages(
+  host: HTMLElement,
+  insert: (kind: LocalImageRequest, event?: DragEvent) => boolean,
+  failed: () => void,
+) {
+  const pick = (event: Event) => {
+    event.preventDefault();
+    if (!insert({})) failed();
+  };
+  const drag = (event: DragEvent) => {
+    if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+  };
+  const drop = (event: DragEvent) => {
+    const files = event.dataTransfer?.files;
+    if (!files?.length) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (
+      !event.isTrusted ||
+      files.length > 32 ||
+      !insert({ droppedNames: Array.from(files, (file) => file.name) }, event)
+    )
+      failed();
+  };
+  host.addEventListener(INSERT_LOCAL_IMAGE, pick);
+  host.addEventListener("dragover", drag, true);
+  host.addEventListener("drop", drop, true);
+  return () => {
+    host.removeEventListener(INSERT_LOCAL_IMAGE, pick);
+    host.removeEventListener("dragover", drag, true);
+    host.removeEventListener("drop", drop, true);
+  };
+}
 
 /** A saved image awaiting insertion into a document remounted after Save As. */
 export interface EditorImageInsertRequest {
@@ -35,6 +75,22 @@ function isImageOnlyHtml(html: string): boolean {
     !!images[0]?.getAttribute("src")?.trim() &&
     !template.content.textContent?.replace(/\uFFFC/g, "").trim()
   );
+}
+
+export function transientImageHtml(html: string) {
+  if (!/<img\b/i.test(html)) return null;
+  const root = document.createElement("template");
+  root.innerHTML = html;
+  let removed = false;
+  for (const img of root.content.querySelectorAll("img")) {
+    if (!/^(blob:|data:image\/)/i.test(img.getAttribute("src")?.trim() ?? "")) continue;
+    img.replaceWith(img.alt || "");
+    removed = true;
+  }
+  if (!removed) return null;
+  return root.content.textContent?.trim() || root.content.querySelector("img")
+    ? root.innerHTML
+    : "";
 }
 
 export function clipboardImagePasteKind(

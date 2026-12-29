@@ -4,6 +4,7 @@ import { undo } from "@milkdown/kit/prose/history";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import { EditorView } from "@milkdown/kit/prose/view";
 import { beforeAll, expect, it, vi } from "vitest";
+import { VisualDocumentCache } from "./visualDocumentCache";
 import {
   VisualMarkdownEditor,
   VISUAL_EDITOR_COMMAND_EVENT,
@@ -55,6 +56,75 @@ async function renderEditor(props: Partial<VisualMarkdownEditorProps> = {}) {
   };
 }
 
+it.each([true, false])(
+  "keeps one HTML scroller across the long-note boundary in WebKit (initially long %s)",
+  async (long) => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    vi.stubGlobal("SVGForeignObjectElement", SVGElement);
+    vi.stubGlobal("CSS", { ...globalThis.CSS, supports: () => true });
+    try {
+      const normal = "# 文档\n\n段落\n";
+      const large = normal + "示例文字".repeat(6000);
+      const { container, view, update, onChange } = await renderEditor({
+        value: long ? large : normal,
+      });
+      const scroller = container.querySelector(".visual-markdown-editor")!;
+      expect(scroller).toBeInstanceOf(HTMLDivElement);
+      expect(!!scroller.closest("foreignObject")).toBe(long);
+      for (const readOnly of [true, false]) {
+        update({ value: long ? normal : large, readOnly });
+        expect(container.querySelector(".visual-markdown-editor")).toBe(scroller);
+        expect(scroller.querySelector(".ProseMirror")).toBe(view.dom);
+        expect(view.editable).toBe(!readOnly);
+      }
+      expect(onChange).not.toHaveBeenCalled();
+    } finally {
+      platform.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("reopens parsed math, tables and fences without sharing DOM or dirtying the note", async () => {
+  // Keep the fence off screen. Reopening must preserve its text even when
+  // the nested CodeMirror instance has never been mounted.
+  vi.spyOn(IntersectionObserver.prototype, "observe").mockImplementation(() => {});
+  const visualDocumentCache = new VisualDocumentCache();
+  const value = [
+    "# 原文",
+    "$x_i$ 和 $x_i$",
+    "| 列 |\n| --- |\n| 内容 |",
+    "```js\nlet x = 0;\n```",
+  ].join("\n\n");
+  const first = await renderEditor({ value, visualDocumentCache, readOnly: true });
+  const original = first.view.state.doc.toJSON();
+  const math = first.container.querySelector('[data-type="math_inline"] .katex');
+  expect(math).toBeTruthy();
+  expect(await visualDocumentCache.get("/fixtures/reading.md", value)).toBeDefined();
+  first.unmount();
+  await waitFor(() => expect(first.view.dom.childNodes).toHaveLength(0));
+  expect(first.view.isDestroyed).toBe(true);
+  const second = await renderEditor({ value, visualDocumentCache });
+  expect(second.view.state.doc.toJSON()).toEqual(original);
+  const formulas = second.container.querySelectorAll('[data-type="math_inline"] .katex');
+  expect(formulas).toHaveLength(2);
+  expect(formulas[0]).not.toBe(math);
+  expect(formulas[0]).not.toBe(formulas[1]);
+  expect(second.container.querySelector("table")).toBeTruthy();
+  expect(second.onChange).not.toHaveBeenCalled();
+  const { view } = second;
+  act(() => view.dispatch(view.state.tr.insertText("新", 1)));
+  expect(second.onChange).toHaveBeenCalledTimes(1);
+  const changed = second.onChange.mock.lastCall![0] as string;
+  expect(changed).toContain("新原文");
+  expect(changed).toContain("$x_i$ 和 $x_i$");
+  expect(changed).toContain("let x = 0;");
+  act(() => {
+    undo(view.state, view.dispatch);
+  });
+  expect(view.state.doc.toJSON()).toEqual(original);
+});
+
 it("keeps one visual view and its Undo while blocking local edits and accepting shared text", async () => {
   const { view, container, onChange, update } = await renderEditor({
     value: "First paragraph\n\nRead this paragraph\n",
@@ -102,6 +172,31 @@ it("keeps one visual view and its Undo while blocking local edits and accepting 
   expect(view.state.doc.textContent).toContain("Shared addition");
 });
 
+it("keeps the scroller and mounted code when the shell disables typing hints for reading", async () => {
+  const value = "A paragraph\n\n```js\nconst a = 1;\n```\n";
+  const { container, view, update, onChange } = await renderEditor({
+    value,
+    showTypingHints: true,
+  });
+  const scroller = container.querySelector<HTMLElement>(".visual-markdown-editor")!;
+  const code = await waitFor(() => {
+    const element = container.querySelector<HTMLElement>(".cm-editor");
+    expect(element).toBeTruthy();
+    return element!;
+  });
+  scroller.scrollTop = 320;
+
+  for (const readOnly of [true, false]) {
+    update({ readOnly, showTypingHints: !readOnly });
+    expect(container.querySelector(".visual-markdown-editor")).toBe(scroller);
+    expect(scroller.scrollTop).toBe(320);
+    expect(container.querySelector(".ProseMirror")).toBe(view.dom);
+    expect(container.querySelector(".cm-editor")).toBe(code);
+    expect(CodeMirrorView.findFromDOM(code)?.state.readOnly).toBe(readOnly);
+  }
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it("preserves heading Undo through reading mode without reloading the document", async () => {
   const { view, container, onChange, update } = await renderEditor();
   act(() => view.dispatch(view.state.tr.insertText("!", 2)));
@@ -137,6 +232,10 @@ it("keeps a read-only code fragment focused, selected and copyable", async () =>
       expect(window.getSelection()?.toString()).toBe("answer = 42");
     });
     expect(code.contentDOM.getAttribute("contenteditable")).toBe(String(!readOnly));
+    const activeLine = code.dom.querySelector(".cm-activeLine")!;
+    expect(getComputedStyle(activeLine).backgroundColor).toBe(
+      readOnly ? "rgba(0, 0, 0, 0)" : "var(--code-active-line)",
+    );
     const setData = vi.fn();
     fireEvent.copy(code.contentDOM, {
       clipboardData: { clearData: vi.fn(), setData },

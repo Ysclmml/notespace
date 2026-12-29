@@ -12,9 +12,15 @@ export interface DocumentExternalChange {
 }
 
 export interface DocumentSession {
+  /** In-memory view identity, stable across workspace renames. */
+  readonly editorKey: number;
+  /** Exact destination replacements for mapping editor histories on the current text. */
+  readonly linkEdits?: readonly import("../../features/workspace/linkEdits").LinkEdit[];
   id: DocumentId;
   path: string;
   text: string;
+  /** Only dirty sessions retain the last disk text. Excluded from session restore. */
+  savedText?: string;
   diskMtimeMs: number;
   diskRevision?: string;
   externalChange?: DocumentExternalChange;
@@ -61,6 +67,8 @@ export interface Tab {
   id: TabId;
   /** A replaceable file-tree preview; editing or keeping it makes it permanent. */
   preview: boolean;
+  /** Untitled tabs have no path owner until Save As. */
+  draftRoot?: string;
   current: HistoryEntry;
   back: HistoryEntry[];
   forward: HistoryEntry[];
@@ -89,6 +97,7 @@ export interface NavigationTrail {
 }
 
 export interface AppState {
+  nextEditorKey: number;
   sessions: Record<DocumentId, DocumentSession>;
   tabs: Record<TabId, Tab>;
   tabOrder: TabId[];
@@ -96,10 +105,13 @@ export interface AppState {
   editorGroups: EditorGroup[];
   activeEditorGroupId: EditorGroupId;
   navigation: NavigationTrail;
+  /** Window-only filter. Hidden tabs retain their sessions and group membership. */
+  workspaceFocus?: { root: string; roots: readonly string[]; recent: readonly string[] };
 }
 
 export function createInitialAppState(): AppState {
   return {
+    nextEditorKey: 1,
     sessions: {},
     tabs: {},
     tabOrder: [],

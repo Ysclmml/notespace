@@ -74,8 +74,9 @@ describe("FavoritesPanel", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: "Collapse favorites" }));
     expect(screen.getByRole("menu", { name: "Favorites actions" })).toBeVisible();
     expect(screen.getByRole("menuitem", { name: "Close Favorites" })).toBeVisible();
-    expect(screen.getByText("0")).toBeInTheDocument();
-    expect(screen.getByText("No favorite files yet")).toBeInTheDocument();
+    const heading = screen.getByRole("button", { name: "Collapse favorites" });
+    expect(within(heading).getByText("No favorite files yet")).toBeVisible();
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
   });
 

@@ -1,141 +1,99 @@
-# NoteSpace（笔记空间）
+# NoteSpace · 笔记空间
 
-一个以 Markdown 为中心的本地桌面编辑器。借鉴 Typora 的可视编辑体验，直接在排版后的正文中写作；结合浏览器式标签、分屏和前进后退，方便阅读相互引用的笔记与代码。
+**在 Mac 上写 Markdown、读长文、对照代码。** 打开一个文件夹就能开始，笔记和图片留在原来的目录里。无需账号，也不用先把文档导入专用资料库。
 
-## 安装
+[下载 macOS 版 · Apple Silicon](https://github.com/Ysclmml/notespace/releases/latest)　·　[Homebrew 安装](#安装与升级)　·　[Android 阅读端](#在手机上读)　·　[更新记录](CHANGELOG.md)
 
-macOS Apple Silicon 可通过 [NoteSpace Homebrew Tap](https://github.com/Ysclmml/homebrew-tap) 安装，也可在 [GitHub Releases](https://github.com/Ysclmml/notespace/releases) 下载 DMG。首次安装先添加 Tap，再安装 NoteSpace：
+![项目周报和文件树，正文中的 Markdown 表格显示状态、进度和验收方式](docs/screenshots/notespace-editor.jpg)
+
+图中是示例项目的周报。表格里的 `75%` 仍然是文本，绿色提示块用普通引用和 `[!TIP]` 写成。换一个编辑器打开，也能读到原文。
+
+## 从一篇笔记到整个项目
+
+**同时打开几个目录。** 把项目文档、代码和个人笔记放在同一个窗口。用左上角的「聚焦工作区」暂时只看一个项目，切回来时，原来的标签、分屏和阅读位置都在。每个工作区可以选自己的图标、颜色，以及文件树里要显示的文件类型。
+
+**顺着链接读下去。** 在已保存的笔记里输入 `[[` 找文件，按 Tab 选章节，回车插入标准 Markdown 链接。用 `[[#` 链接本篇标题。点「反向引用」看哪些笔记引用了这一篇，按后退回到刚才读的段落。
+
+**左边看资料，右边动手写。** 右键标签选择「向右分屏」，可以把资料页单独设为只读。常用的组合保存在「找文件 → 常用分屏」，下次打开时优先回到已有布局。
+
+![左侧是书签接口文档，右侧是带行号的 Python 实现](docs/screenshots/notespace-split.jpg)
+
+## 把长文写清楚
+
+- **排版与源码**　直接在标题、列表和表格里编辑。需要调整标记时，切到源码。阅读模式可以锁定整个窗口，正文宽度、字号、行距和配色随时可调。
+- **章节与摘录**　在大纲里搜索标题，拖动同级章节时连同子节一起移动。给原文划线、写批注，再把多处引文和出处整理成新笔记。书签与划线保存在本机。
+- **表格与图表**　滚动长表时保留表头。点表格左侧的放大图标，按列临时排序或切换数值条、分类着色。关闭预览后原来的行序不变。Mermaid 流程图可放大和平移，公式和代码块可与正文一起阅读。
+
+![大纲定位章节，文中同时显示 Mermaid 流程图、数学公式和 Python 代码](docs/screenshots/notespace-diagram.jpg)
+
+## 快速找到内容
+
+| 要做的事 | 在 Mac 上怎么做 |
+| --- | --- |
+| 按文件名或路径打开 | `⌘K`，可输入路径中的几段目录 |
+| 跨目录搜正文 | `⌘⇧F`，默认搜索磁盘文件，草稿请切到「未保存的标签」 |
+| 只替换选中的几段 | 选中文字，按 `⌘F`，点「仅选区」核对预览。选区失效会暂停替换 |
+| 找回刚关闭的文档 | `⌘⇧T`，重新打开有路径的文件 |
+| 找某个不常用的操作 | 点右上角「更多」，输入「历史」「图片」或「分屏」 |
+
+## 整理、保存和分享
+
+- **改名或移动笔记前**，先预览可能受影响的本地链接和图片，勾选要同步更新的文档。移动限同一工作区内已保存的 Markdown。操作后留意跳过或更新失败的文件。
+- **粘贴截图时**，图片默认写到笔记旁边，也可按工作区另选目录。撤销插图会保留图片文件。「清理未引用图片」会列出候选，复核并确认后才移入废纸篓。其他窗口和非 Markdown 文件中的引用请另行核对。
+- **保存时**，如果磁盘和当前草稿都有修改，可以先对照再决定。需要留存旧稿，在「更多 → 本篇工具 → 本机历史版本」手动启用。历史正文以明文保存在本机，恢复时打开新草稿。重启恢复标签和阅读位置前，请先保存未完成的内容。
+- **分享时**，可以把当前笔记和其他已打开的笔记合并导出为 HTML 或 PDF，最多 12 篇。导出包含未保存的修改，源文件不会因此保存。联网图片需要在本次导出中单独允许下载。
+
+## 安装与升级
+
+桌面版面向 **Apple Silicon Mac**。[GitHub Releases](https://github.com/Ysclmml/notespace/releases/latest) 中下载文件名以 `_aarch64.dmg` 结尾的安装包，打开后将 NoteSpace 拖入「应用程序」。也可以使用[个人 Homebrew 源](https://github.com/Ysclmml/homebrew-tap)。
 
 ```sh
 brew tap ysclmml/tap
 brew install --cask ysclmml/tap/notespace
 ```
 
-当前版本为预览版，尚未完成 Apple 公证。Homebrew 安装仅移除 NoteSpace 的下载隔离标记，不改变系统全局安全设置；请确认信任来源后安装。直接下载 DMG 仍需遵循 macOS 的启动检查。
+当前使用 ad-hoc 签名，尚未通过 Apple 公证。直接下载的 DMG 受 macOS 启动检查约束。个人安装源会移除 NoteSpace 应用包的下载隔离标记，请确认信任来源后再使用。
 
-Android ARM64 用户可在同一个 [GitHub Releases](https://github.com/Ysclmml/notespace/releases) 页面下载 `NoteSpace-Mobile` APK。本版移动端使用现有测试签名，适合局域网阅读预览和从此前测试包直接覆盖安装；它还不是 Google Play 或长期正式签名版本。
-
-已有 Homebrew 版本时，保存文档并退出应用后升级：
+**已通过 Homebrew 安装**的用户，先保存文档并退出 NoteSpace，再运行以下命令。升级会保留应用数据。
 
 ```sh
 brew update
 brew upgrade --cask ysclmml/tap/notespace
 ```
 
-卸载前请保存文档并退出应用：
+应用会检查 GitHub 最新发布，可在设置中关闭启动检查。下载和安装由你决定。
 
-```sh
-brew uninstall --cask ysclmml/tap/notespace
-```
+**卸载**前也请先保存并退出。`brew uninstall --cask ysclmml/tap/notespace` 会把应用和包括书签、浏览记录及本机历史版本在内的应用数据移入废纸篓。工作区里的笔记和图片会保留。若不再使用这个源，可执行 `brew untap ysclmml/tap`。
 
-普通卸载会将应用设置、最近文件、浏览恢复记录与缓存移入废纸篓，不删除笔记、工作区或图片。升级和重装保留这些应用数据。
+## 在手机上读
 
-确认不再通过这个 Tap 安装其他软件后，可移除 Tap：
+[下载 NoteSpace Mobile 0.2.5 · Android ARM64 预览版](https://github.com/Ysclmml/notespace/releases/download/v0.2.5/NoteSpace-Mobile_0.2.5_arm64-preview.apk)。此 APK 使用测试签名。桌面版 0.3.0 沿用这份阅读端。
 
-```sh
-brew untap ysclmml/tap
-```
+1. 让电脑和手机连入同一个可信局域网。桌面打开「移动访问」，勾选要分享的工作区并启动服务。
+2. 在手机上选择自动发现的电脑，或输入电脑 IP 和端口，默认端口为 `49920`。
+3. 按目录或搜索结果打开已保存的笔记。可按工作区保存离线副本，离线时能看文字、公式和 Mermaid 图表。图片和附件需要连接电脑。
 
-## 软件截图
+局域网服务只读，没有设备配对或传输加密。同一网络上能访问这个端口的设备也可能读取共享内容。使用完请关闭共享。
 
-以下截图均使用合成测试文档，在应用的浏览器演示模式中实拍。
-
-### 阅读与编辑
-
-文件树、标签与清晰的正文排版，顶部一键切换阅读与编辑，阅读时也能选择和复制文字、表格与代码。
-
-![NoteSpace 阅读模式与顶部阅读编辑切换入口](docs/screenshots/notespace-editor.jpg)
-
-### 分屏阅读与代码编辑
-
-并排查看笔记和代码，支持语法高亮、独立标签与可调整的分屏宽度。
-
-![NoteSpace Markdown 与代码分屏界面](docs/screenshots/notespace-split.jpg)
-
-### 图表预览
-
-Mermaid 图表可放大查看，支持缩放、平移和适应窗口。
-
-![NoteSpace Mermaid 图表预览](docs/screenshots/notespace-diagram.jpg)
-
-### 手机局域网阅读
-
-在 Android App 中浏览桌面端共享的工作区、逐层打开目录，并以只读模式阅读 Markdown。
-
-![NoteSpace Mobile 工作区与阅读界面](docs/screenshots/notespace-mobile.jpg)
-
-## 核心特色
-
-- **直接编辑排版后的 Markdown**：标题、列表和表格保持可视形态，光标进入时不自动展开源码；保留输入的字母大小写，关闭自动大写和自动纠正。输入单星号乘法表达式时保留原文，斜体可通过菜单或快捷键设置。需要精确调整标记时，可主动切换源码模式。
-- **一键切换阅读与编辑**：默认可编辑，点击顶部「阅读」即可保护当前窗口所有标签和分屏，避免误输入；仍可选择文字、复制正文与代码、查找和跳转链接。专注模式也保留切换入口，返回编辑后继续使用原有内容和撤销记录。
-- **像浏览器一样阅读文档**：点击本地 Markdown 链接继续阅读，前进与后退可跨标签、跨分屏返回原来的位置；可选择下次启动恢复上次浏览。
-- **更稳定的阅读与输入**：修复中文输入时的页面跳动，减少代码块、公式和图表滚动浏览时的正文位移；可视与源码往返保留各自的撤销记录。
-- **临时标签与分屏对照**：单击文件临时预览，双击或编辑后保持打开；标签可在分屏之间拖动。右键可关闭全部或左侧、右侧标签，未保存内容可逐个处理或全部保存后关闭。文中代码引用可按行预览，或在右侧打开，与笔记并排阅读、编辑。
-- **截图与图表融入写作**：粘贴截图先保存为本地图片，再插入引用；每个工作区可指定图片目录。图片与 Mermaid 图表可缩放、平移，矢量图放大保持清晰，关闭查看器后继续原来的阅读位置。
-- **常见数学写法直接可用**：行内与块公式同时兼容 `$...$`、`$$...$$`、`\(...\)` 和 `\[...\]`，桌面可视编辑、手机阅读及分享 HTML/PDF 使用一致的公式语义。
-- **搜索与分享**：按正文、文件名或路径搜索工作区，支持正则筛选和最近搜索；当前页可查找，编辑模式下也可替换并撤销。导出 HTML/PDF 时包含当前编辑、图片与 Mermaid 图表，方便离线分享。
-- **常用写作工具**：收藏常读文件，使用会议、周报和自定义模板开始写作；专注模式收起周边界面，离线帮助提供功能与快捷键说明。
-- **本地文件夹就是工作区**：多个笔记目录可同时打开，无需导入专有格式；Markdown 与图片仍是普通文件，方便继续使用 Git 或其他工具管理。
-- **系统直接打开 Markdown**：打包版可通过 Finder/系统「打开方式」接收 `.md` 与 `.markdown` 文件，并在前台标签中打开；是否设为默认应用由你在系统中决定。
-- **手机局域网与离线阅读**：浏览桌面共享的 Markdown、公式、图片和 Mermaid 图表，点击文档链接继续阅读；轻点正文呼出菜单，返回键逐层返回。可修改或删除电脑连接，完整 Markdown 离线副本让断网后仍可阅读文字、公式与图表。
-
-更新记录见 [CHANGELOG](CHANGELOG.md)。
-
-## 技术栈
-
-- 桌面：Tauri 2 + Rust
-- 前端：React 19 + TypeScript + Vite
-- 编辑器：Milkdown/ProseMirror + CodeMirror 6 + Lezer
-- 工具：Node 24 + pnpm 10
+![Android 阅读端的工作区列表和正文](docs/screenshots/notespace-mobile.jpg)
 
 ## 本地开发
 
-在 macOS 上安装 Node.js 24、pnpm 10.32.1、Rust 工具链和 Xcode Command Line Tools 后运行：
+桌面端使用 Tauri 2、Rust、React 19 和 TypeScript。可视编辑基于 Milkdown / ProseMirror，源码与代码编辑使用 CodeMirror 6。仓库中的 `patches/` 由 pnpm 安装时应用。
 
-```bash
+在 macOS 上准备 Node.js 24.14 或更新的 24.x、pnpm 10.32.1、Rust 和 Xcode Command Line Tools。
+
+```sh
 pnpm install --frozen-lockfile
 pnpm desktop:dev
 ```
 
-运行检查、测试与构建：
+| 任务 | 命令 |
+| --- | --- |
+| 仓库检查、测试和构建 | `pnpm verify` |
+| macOS 调试应用 | `pnpm exec tauri build --debug --bundles app` |
+| Android ARM64 调试包 | `pnpm mobile:android:build:debug` |
 
-```bash
-pnpm verify
-```
+Android 构建还需要 Android Studio、SDK / NDK 和对应的 Rust 目标。调试包输出在 `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`。需要原生调试符号时使用 `pnpm mobile:android:dev`。
 
-## Android 移动阅读
-
-安装 Android Studio、Android SDK/NDK 和 Rust Android targets 后，可构建独立的 NoteSpace Mobile 开发 APK：
-
-```bash
-pnpm mobile:android:build:debug
-```
-
-这个可安装测试包会省略仅供 Rust 原生调试器使用的 DWARF 信息，但仍保留 Android Debug 签名、应用/WebView 调试、日志与局域网能力。需要连接原生调试器时使用 `pnpm mobile:android:dev`，该入口继续保留完整符号。
-
-当前默认只构建 Android ARM64 安装包；Tauri 的输出目录仍沿用 `universal` 名称，实际 APK 位于 `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`。局域网阅读按 [ADR-0025](docs/decisions/0025-lan-offline-reader.md) 作为普通桌面与移动构建能力提供，Android Debug 和 Release 均启用同网电脑发现；`debug` 命令只是本地开发打包方式：
-
-1. 电脑和 Android 手机连入同一局域网，在桌面版打开需要浏览的工作区。
-2. 打开桌面「移动访问」，明确勾选至少一个已打开工作区并启动服务。
-3. 手机端会通过 mDNS 列出同网电脑，并依次探测该电脑发布的多个局域网地址。自动发现不可用时可只输入电脑 IP 或主机名，手机会补上默认端口 `49920`；桌面改过端口时输入完整 `host:port`。Android 模拟器可直接使用 `10.0.2.2`。
-4. 同一台电脑可供多个手机同时浏览目录、阅读 Markdown 和搜索。电脑重启共享后，手机最近记录仍可找到原工作区中的文档，继续上次阅读位置。
-5. 在手机上为某个工作区开启离线保存后，会下载完整 Markdown 副本，并显示占用空间与最近同步时间；断网后仍可浏览、搜索和从最近记录打开。重新连接后自动刷新，也可手动更新或清除；目录未完整读取或更新失败时，会提示并保留上一份完整副本。离线提示只短暂出现，随后保留紧凑状态，不持续占用正文空间。
-
-Android 阅读端支持共享目录内的图片、Mermaid 图表和 Markdown 链接跳转，代码可直接复制。轻点正文中间呼出下方阅读菜单，系统返回逐层返回，首页连续两次返回才退出；电脑连接可修改地址或删除。图片与附件不进入离线副本，Mermaid 可在手机本地从已保存的正文渲染；SVG 图片需要桌面端和手机端均更新至 0.2.4 或更新版本。
-
-桌面面板显示的是当前尚未完成的 **活跃请求数**，不是在线手机数或已配对设备数；手机停留在已经打开的阅读页时，这个值可以是 `0`。
-
-当前局域网传输不使用 TLS 或设备配对；服务只在你明确启动期间开放，并且只读所选工作区内已保存的内容。根外路径、符号链接、隐藏/不支持文件和超限读取仍会被拒绝。
-
-## 构建 macOS 应用
-
-生成可直接双击启动的 Debug 应用：
-
-```bash
-pnpm exec tauri build --debug --bundles app
-open "src-tauri/target/debug/bundle/macos/NoteSpace.app"
-```
-
-应用位于 `src-tauri/target/debug/bundle/macos/NoteSpace.app`，已包含前端资源，启动时无需运行开发服务器。
-
-产品设计与开发规范见 [技术文档](docs/README.md)。
+[技术文档](docs/README.md) · [设计决策](docs/decisions/) · [局域网与离线阅读](docs/decisions/0025-lan-offline-reader.md)

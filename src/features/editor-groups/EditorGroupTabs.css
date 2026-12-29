@@ -7,18 +7,6 @@
   background: var(--surface-hover);
 }
 
-.editor-group-tabs:not(.editor-group-tabs--focused) .tab-rail__item--active::before {
-  background: var(--line-300);
-}
-
-.editor-group-tabs:not(.editor-group-tabs--focused) .tab-rail__item--active .tab-rail__tab {
-  color: var(--ink-500);
-}
-
-.editor-group-tabs--focused .tab-rail__item--active .tab-rail__tab {
-  color: var(--surface-selected-ink);
-}
-
 .editor-group-tabs .tab-rail__item--preview .tab-rail__label {
   font-style: italic;
 }
@@ -34,16 +22,28 @@
   opacity: 0.55;
 }
 
-.editor-group-tabs .tab-rail__item--drop-before {
-  box-shadow: inset 3px 0 var(--accent-600);
+.tab-rail__item--drop-before::after,
+.tab-rail__item--drop-after::after {
+  position: absolute;
+  top: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-600);
+  content: "";
+  pointer-events: none;
 }
 
-.editor-group-tabs .tab-rail__item--drop-after {
-  box-shadow: inset -3px 0 var(--accent-600);
+.tab-rail__item--drop-before::after {
+  left: 0;
 }
 
-.editor-group-tabs--drop-append {
-  box-shadow: inset 0 -3px var(--accent-600);
+.tab-rail__item--drop-after::after {
+  right: 0;
+}
+
+.editor-group-tabs--drop-append .tab-rail__new {
+  background: var(--surface-selected);
 }
 
 .editor-group-tab-menu {
@@ -53,23 +53,16 @@
   min-width: 190px;
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
+  overscroll-behavior: contain;
   padding: 5px;
   overflow: auto;
-  color: #292b30;
-  background: rgba(248, 248, 248, 0.96);
-  border: 1px solid rgba(76, 80, 87, 0.25);
-  border-radius: 9px;
+  color: var(--ink-900);
+  background: var(--menu-surface);
+  border: 1px solid var(--line-200);
+  border-radius: var(--menu-radius);
   outline: none;
-  box-shadow:
-    0 10px 32px rgba(20, 24, 30, 0.18),
-    0 1px 4px rgba(20, 24, 30, 0.12);
-  backdrop-filter: blur(22px) saturate(1.15);
-  -webkit-backdrop-filter: blur(22px) saturate(1.15);
-  font:
-    400 13px/1.35 -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
+  box-shadow: var(--menu-shadow);
+  font: 400 13px/1.35 var(--font-ui);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -77,13 +70,13 @@
 .editor-group-tab-menu__separator {
   height: 1px;
   margin: 5px 9px;
-  background: rgba(60, 65, 74, 0.14);
+  background: var(--line-200);
 }
 
 .editor-group-tab-menu button {
   display: block;
   width: 100%;
-  min-height: 26px;
+  min-height: var(--menu-row);
   padding: 4px 16px;
   overflow: hidden;
   color: inherit;
@@ -91,19 +84,59 @@
   text-overflow: ellipsis;
   background: transparent;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   outline: none;
   font: inherit;
   white-space: nowrap;
 }
 
 .editor-group-tab-menu button:disabled {
-  opacity: 0.4;
+  opacity: 0.58;
   cursor: default;
 }
 
 .editor-group-tab-menu button:hover:not(:disabled),
 .editor-group-tab-menu button:focus-visible {
-  color: #fff;
-  background: #4c82e8;
+  color: var(--surface-selected-ink);
+  background: var(--surface-selected);
+}
+
+.editor-group-tabs .tab-rail__item--preview {
+  grid-template-columns: minmax(0, 1fr) 24px 27px;
+}
+.tab-rail__pin {
+  display: grid;
+  place-items: center;
+  color: var(--ink-500);
+  border: 0;
+  background: transparent;
+  border-radius: 5px;
+  padding: 0;
+}
+.tab-rail__pin:hover,
+.tab-rail__pin:focus-visible {
+  color: var(--accent-700);
+  background: var(--paper-2);
+}
+.tab-rail__view {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--ink-500);
+}
+.tab-rail__parent {
+  direction: rtl;
+  unicode-bidi: isolate;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 37%;
+  flex-shrink: 0;
+  color: var(--ink-500);
+  font-size: 11.5px;
+}
+.tab-rail__conflict {
+  flex-shrink: 0;
+  color: var(--danger-600, var(--ink-800));
+  font-weight: 750;
 }

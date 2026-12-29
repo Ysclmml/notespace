@@ -101,12 +101,26 @@ const flushFrames = () => {
   }
 };
 
+it.each(["math", "code"])(
+  "lets a stable %s placeholder scale with the font after teardown",
+  async (kind) => {
+    const f = fixture();
+    f.dom.dataset.stablePlaceholder = kind;
+    f.resize();
+    f.child("milkdown-code-block-placeholder");
+    await flushMutations();
+    expect(f.dom.style.height).toBe("");
+    f.stabilized.destroy?.();
+  },
+);
+
 it("keeps the real view and holds its measured height through off-screen teardown", async () => {
   const f = fixture();
   expect(f.stabilized).toBe(f.native);
   f.resize();
   f.child("milkdown-code-block-placeholder");
   await flushMutations();
+  expect(disconnect).toHaveBeenCalledOnce();
   expect(f.dom.style.height).toBe("400px");
   expect(f.dom.style.boxSizing).toBe("border-box");
   expect(f.dom.style.overflow).toBe("clip");
@@ -122,6 +136,110 @@ it("keeps the real view and holds its measured height through off-screen teardow
   f.child("milkdown-code-block-placeholder");
   await flushMutations();
   expect(f.dom.style.height).toBe("480px");
+  f.stabilized.destroy?.();
+});
+
+it("defers measurements until an offscreen placeholder gains live content", async () => {
+  const dom = document.createElement("div");
+  document.body.append(dom);
+  dom.innerHTML = '<pre class="milkdown-code-block-placeholder"></pre>';
+  const rect = vi
+    .spyOn(dom, "getBoundingClientRect")
+    .mockReturnValue({ width: 600, height: 380 } as DOMRect);
+  const view = stabilizeCodeBlockView({ dom, update: () => true }, codeNode("abc"), true);
+  view.update?.(codeNode("def"), [], DecorationSet.empty);
+  await flushMutations();
+  expect(rect).not.toHaveBeenCalled();
+  expect(frames.size).toBe(0);
+  dom.innerHTML = '<div class="cm-editor"></div>';
+  await flushMutations();
+  resizeCallback([], {} as ResizeObserver);
+  dom.innerHTML = '<pre class="milkdown-code-block-placeholder"></pre>';
+  await flushMutations();
+  expect(dom.style.height).toBe("380px");
+  view.destroy?.();
+  expect(dom.style.height).toBe("");
+});
+
+it("reserves space for the first diagram mount only in long documents", () => {
+  for (const [language, long, expected] of [
+    ["Mermaid", true, "192px"],
+    ["mermaid", false, ""],
+    ["python", true, ""],
+  ] as const) {
+    const dom = document.createElement("div");
+    const view = stabilizeCodeBlockView(
+      { dom },
+      codeNode(Array(8).fill("a").join("\n"), language),
+      long,
+    );
+    expect(dom.dataset.diagramHeight ?? "").toBe(expected);
+    expect(dom.style.getPropertyValue("--deferred-diagram-height")).toBe("");
+    expect(dom.getAttribute("data-stable-placeholder")).toBe(
+      language === "python" ? "code" : expected ? "" : null,
+    );
+    view.destroy?.();
+  }
+});
+
+it("restores a diagram reservation on replacement pre elements, never on edited code", async () => {
+  const dom = document.createElement("div");
+  const addPre = () => {
+    const pre = document.createElement("pre");
+    pre.className = "milkdown-code-block-placeholder";
+    dom.replaceChildren(pre);
+    return pre;
+  };
+  const first = addPre();
+  const view = stabilizeCodeBlockView(
+    { dom, update: () => true },
+    codeNode("a --> b", "mermaid"),
+    true,
+  );
+  expect(first.style.height).toBe("194px");
+  dom.replaceChildren();
+  await flushMutations();
+  expect(dom.style.minHeight).toBe("204px");
+  const second = addPre();
+  await flushMutations();
+  expect(second.style.height).toBe("194px");
+  view.update?.(codeNode("code", "python"), [], DecorationSet.empty);
+  expect(second.style.height).toBe("");
+  expect(dom.style.minHeight).toBe("");
+  expect(dom.dataset.diagramHeight).toBeUndefined();
+  const third = addPre();
+  await flushMutations();
+  expect(third.style.height).toBe("");
+  view.destroy?.();
+});
+
+it("leaves potentially wrapped code and trailing newlines to the normal renderer", () => {
+  for (const source of ["a".repeat(33), "x\n", "中英文", "\tcode"]) {
+    const dom = document.createElement("div");
+    const view = stabilizeCodeBlockView({ dom }, codeNode(source, "python"), true);
+    expect(dom.hasAttribute("data-stable-placeholder")).toBe(false);
+    view.destroy?.();
+  }
+});
+
+it("retains space when a skipped diagram unmounts before its first render", async () => {
+  const f = fixture("mermaid");
+  f.child("visual-mermaid-preview visual-mermaid-preview--loading");
+  f.dom.dataset.diagramHeight = "160px";
+  f.resize(190);
+  f.child("milkdown-code-block-placeholder");
+  await flushMutations();
+  expect(f.dom.style.height).toBe("190px");
+  f.child("visual-mermaid-preview");
+  await flushMutations();
+  expect(f.dom.style.height).toBe("");
+  f.resize(480);
+  f.child("milkdown-code-block-placeholder");
+  await flushMutations();
+  expect(f.dom.style.height).toBe("480px");
+  expect(f.dom.dataset.diagramHeight).toBe("160px");
+  f.stabilized.update?.(codeNode("different", "mermaid"), [], DecorationSet.empty);
+  expect(f.dom.dataset.diagramHeight).toBeUndefined();
   f.stabilized.destroy?.();
 });
 

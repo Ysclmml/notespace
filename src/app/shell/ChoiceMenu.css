@@ -1,0 +1,108 @@
+.choice-menu {
+  min-width: 0;
+  font: 13px/1.4 var(--font-ui);
+  color: var(--ink-800);
+}
+.choice-menu .choice-menu__trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 34px;
+  padding: 0 9px 0 11px;
+  color: inherit;
+  background: var(--paper-0);
+  border: 1px solid var(--line-300);
+  border-radius: var(--radius-md);
+  font: inherit;
+}
+.choice-menu__trigger > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.choice-menu svg {
+  flex: none;
+  color: var(--ink-500);
+}
+.choice-menu .choice-menu__trigger:is(:hover, [aria-expanded="true"]):enabled {
+  border-color: var(--ink-400);
+}
+.choice-menu .choice-menu__trigger[aria-expanded="true"]:enabled {
+  border-color: var(--accent-600);
+  color: var(--ink-950);
+}
+.choice-menu__trigger[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+  color: var(--accent-700);
+}
+.choice-menu .choice-menu__trigger:disabled {
+  opacity: 0.55;
+}
+.choice-menu__list {
+  box-sizing: border-box;
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1100;
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-width: min(410px, calc(100vw - 16px));
+  width: max-content;
+  background: var(--menu-surface);
+  border: 1px solid var(--line-200);
+  border-radius: var(--menu-radius);
+  padding: 5px;
+  scrollbar-width: thin;
+  box-shadow:
+    0 8px 24px rgb(20 36 65 / 12%),
+    0 2px 5px rgb(20 36 65 / 5%);
+  text-align: left;
+}
+.choice-menu .choice-menu__list button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: var(--menu-row);
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-800);
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.choice-menu__list button > svg:first-child {
+  order: 1;
+  margin-left: auto;
+}
+.choice-menu .choice-menu__list button[aria-selected="true"] {
+  font-weight: 600;
+}
+.choice-menu .choice-menu__list button[aria-selected="true"],
+.choice-menu__list button[aria-selected="true"] > svg:first-child {
+  color: var(--accent-700);
+}
+.choice-menu .choice-menu__list button:disabled {
+  color: var(--ink-400);
+  opacity: 0.7;
+}
+.choice-menu .choice-menu__list button:enabled:hover,
+.choice-menu .choice-menu__list:not(:has(button:hover)) button:enabled:focus-visible {
+  background: var(--surface-hover);
+  color: var(--ink-950);
+}
+.choice-menu .choice-menu__list button:enabled:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  background: var(--surface-selected);
+  color: var(--surface-selected-ink);
+}
+/* WebKit can carry the keyboard ring back to the trigger after a pointer pick. */
+.choice-menu[data-pointer] button.choice-menu__trigger:focus-visible {
+  outline-color: transparent;
+}

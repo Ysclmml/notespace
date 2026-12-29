@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { DetailDialog } from "../../app/shell/DetailDialog";
+import { useId, useState } from "react";
 
 import type { AppLocale } from "../../app/settings";
 import "./restoreNotice.css";
@@ -12,6 +13,7 @@ export interface RestoreNoticeProps {
   readonly locale: AppLocale;
   readonly entries: readonly RestoreNoticeEntry[];
   readonly pendingPaths?: readonly string[];
+  readonly onRelocate?: (entry: RestoreNoticeEntry) => void;
   readonly onRetry: (entry: RestoreNoticeEntry) => void;
   readonly onForget: (entry: RestoreNoticeEntry) => void;
   readonly onChooseWorkspace: () => void;
@@ -21,10 +23,14 @@ export interface RestoreNoticeProps {
 const messages = {
   "zh-CN": {
     title: "部分浏览位置未能恢复",
-    description: "位置可能已移动或暂时不可访问。你可以继续编辑；不会自动创建文件或文件夹。",
+    description: "位置可能已移动或暂时不可用。可以继续编辑，应用不会自动创建文件或文件夹。",
     details: "查看详情与处理",
     workspace: "工作区",
     document: "文件",
+    locateFile: "重新定位文件…",
+    locateRoot: "迁移工作区…",
+    locateHelp:
+      "选择新位置后恢复原标签和阅读位置。迁移工作区只匹配目录内相对路径相同的文件，未匹配项可逐个定位。",
     retry: "重试",
     retrying: "正在重试…",
     forget: "从记录移除",
@@ -44,6 +50,10 @@ const messages = {
     details: "View details and actions",
     workspace: "Workspace",
     document: "File",
+    locateFile: "Locate file…",
+    locateRoot: "Relocate workspace…",
+    locateHelp:
+      "Choose a new location to restore tabs and reading positions. Only matching relative paths are restored for a folder. Locate remaining files individually.",
     retry: "Retry",
     retrying: "Retrying…",
     forget: "Remove from history",
@@ -66,21 +76,26 @@ function restoreNoticeEntryKey(entry: RestoreNoticeEntry): string {
   return JSON.stringify([entry.kind, entry.path]);
 }
 
-export function RestoreNotice({
+export function RestoreNotice(props: RestoreNoticeProps) {
+  return props.entries.length ? <RestoreNoticeContent {...props} /> : null;
+}
+
+function RestoreNoticeContent({
   locale,
   entries,
   pendingPaths = [],
+  onRelocate,
   onRetry,
   onForget,
   onChooseWorkspace,
   onDismiss,
 }: RestoreNoticeProps) {
   const id = useId();
+  const [review, setReview] = useState(false);
   const copy = messages[locale];
   const uniqueEntries = [
     ...new Map(entries.map((entry) => [restoreNoticeEntryKey(entry), entry])).values(),
   ];
-  if (uniqueEntries.length === 0) return null;
   const workspaces = uniqueEntries.filter((entry) => entry.kind === "workspace").length;
   const documents = uniqueEntries.length - workspaces;
   const pending = new Set(pendingPaths);
@@ -93,6 +108,14 @@ export function RestoreNotice({
           <span>{copy.count(workspaces, documents)}</span>
         </p>
         <button
+          className="restore-notice__review"
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setReview(true)}
+        >
+          {copy.details}
+        </button>
+        <button
           className="restore-notice__dismiss"
           type="button"
           aria-label={copy.dismiss}
@@ -102,63 +125,84 @@ export function RestoreNotice({
           <span aria-hidden="true">×</span>
         </button>
       </div>
-      <details className="restore-notice__details">
-        <summary>{copy.details}</summary>
-        <div className="restore-notice__body">
-          <p>{copy.description}</p>
-          <p id={`${id}-forget-help`} className="restore-notice__help">
-            {copy.forgetHelp}
-          </p>
-          <ul className="restore-notice__entries">
-            {uniqueEntries.map((entry, index) => {
-              const busy = pending.has(entry.path);
-              const pathId = `${id}-path-${index}`;
-              return (
-                <li key={restoreNoticeEntryKey(entry)} aria-busy={busy}>
-                  <div className="restore-notice__location" id={pathId}>
-                    <span className="restore-notice__kind">{copy[entry.kind]}</span>
-                    <span className="restore-notice__path" dir="auto">
-                      {entry.path}
-                    </span>
-                  </div>
-                  <div className="restore-notice__actions">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      aria-describedby={pathId}
-                      onClick={() => onRetry(entry)}
-                    >
-                      {busy ? copy.retrying : copy.retry}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      aria-describedby={`${pathId} ${id}-forget-help`}
-                      onClick={() => onForget(entry)}
-                    >
-                      {copy.forget}
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          {workspaces > 0 && (
-            <div className="restore-notice__choose">
-              <button
-                type="button"
-                aria-describedby={`${id}-choose-help`}
-                onClick={onChooseWorkspace}
-              >
-                {copy.chooseWorkspace}
-              </button>
-              <p id={`${id}-choose-help`} className="restore-notice__help">
-                {copy.chooseHelp}
-              </p>
-            </div>
-          )}
-        </div>
-      </details>
+      {review && (
+        <DetailDialog
+          className="restore-review"
+          title={copy.title}
+          closeLabel={locale === "zh-CN" ? "关闭" : "Close"}
+          onClose={() => setReview(false)}
+        >
+          <div className="restore-notice__body">
+            <p>{copy.description}</p>
+            {onRelocate && <p className="restore-notice__help">{copy.locateHelp}</p>}
+            <p id={`${id}-forget-help`} className="restore-notice__help">
+              {copy.forgetHelp}
+            </p>
+            <ul className="restore-notice__entries">
+              {uniqueEntries.map((entry, index) => {
+                const busy = pending.has(entry.path);
+                const pathId = `${id}-path-${index}`;
+                return (
+                  <li key={restoreNoticeEntryKey(entry)} aria-busy={busy}>
+                    <div className="restore-notice__location" id={pathId}>
+                      <span className="restore-notice__kind">{copy[entry.kind]}</span>
+                      <span className="restore-notice__path" dir="auto">
+                        {entry.path}
+                      </span>
+                    </div>
+                    <div className="restore-notice__actions">
+                      {onRelocate && (
+                        <button
+                          className="dialog-button"
+                          type="button"
+                          disabled={pending.size > 0}
+                          aria-describedby={pathId}
+                          onClick={() => onRelocate(entry)}
+                        >
+                          {entry.kind === "workspace" ? copy.locateRoot : copy.locateFile}
+                        </button>
+                      )}
+                      <button
+                        className="dialog-button"
+                        type="button"
+                        disabled={busy || (!!onRelocate && pending.size > 0)}
+                        aria-describedby={pathId}
+                        onClick={() => onRetry(entry)}
+                      >
+                        {busy ? copy.retrying : copy.retry}
+                      </button>
+                      <button
+                        className="dialog-button"
+                        type="button"
+                        disabled={busy}
+                        aria-describedby={`${pathId} ${id}-forget-help`}
+                        onClick={() => onForget(entry)}
+                      >
+                        {copy.forget}
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            {workspaces > 0 && (
+              <div className="restore-notice__choose">
+                <button
+                  type="button"
+                  className="dialog-button"
+                  aria-describedby={`${id}-choose-help`}
+                  onClick={onChooseWorkspace}
+                >
+                  {copy.chooseWorkspace}
+                </button>
+                <p id={`${id}-choose-help`} className="restore-notice__help">
+                  {copy.chooseHelp}
+                </p>
+              </div>
+            )}
+          </div>
+        </DetailDialog>
+      )}
     </aside>
   );
 }

@@ -14,6 +14,7 @@ const schema = new Schema({
     doc: { content: "block+" },
     paragraph: { content: "text*", group: "block" },
     heading: { content: "text*", group: "block" },
+    quote: { content: "block+", group: "block" },
     text: { group: "inline" },
   },
 });
@@ -29,6 +30,97 @@ function visualDocument(paragraph: string) {
 }
 
 describe("semantic editor positions", () => {
+  it("only parses plausible formatted lines when switching a numbered long note", () => {
+    const markdown = Array.from(
+      { length: 1260 },
+      (_, index) => `定位 **推导** ${index}，   请继续。`,
+    ).join("\n");
+    const parse = vi.spyOn(markdownLanguage.parser, "parse");
+    try {
+      const at = markdown.indexOf("1210，");
+      expect(
+        markdownPositionFromSemantic(markdown, {
+          progress: 0,
+          text: "定位 推导 1210， 请继续。",
+          textOffset: 6,
+        }),
+      ).toBe(at);
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("retains raw offsets when only the normalized or unmarked text matches", () => {
+    for (const gap of [" ", "   ", "\t", "\u00a0", "\n  "]) {
+      const text = "重复" + gap + "段落 42";
+      const doc = schema.node(
+        "doc",
+        null,
+        ["重复 段落 41", text, "重复 段落 43"].map((value) =>
+          schema.node("paragraph", null, schema.text(value)),
+        ),
+      );
+      expect(
+        visualPositionFromSemantic(doc, {
+          progress: 0,
+          text: "重复 **段落** 42",
+          plainText: "重复 段落 42",
+          plainTextOffset: 3,
+        }),
+      ).toBe(doc.firstChild!.nodeSize + 1 + text.indexOf("段落"));
+    }
+  });
+
+  it("agrees with the cached heading index at every nested block boundary", () => {
+    const text = (type: string, value: string) =>
+      schema.node(type, null, schema.text(value));
+    const children = [
+      text("paragraph", "前言"),
+      text("heading", "第一节"),
+      schema.node("quote", null, [
+        text("paragraph", "引文"),
+        schema.node("quote", null, text("heading", "嵌套")),
+        text("paragraph", "文末"),
+      ]),
+      text("paragraph", "后文"),
+      text("heading", "最后一节"),
+    ];
+    for (
+      let offset = 0;
+      offset <= schema.node("doc", null, children).content.size;
+      offset++
+    ) {
+      const doc = schema.node("doc", null, children);
+      let expected: string | undefined;
+      doc.descendants((node, pos) => {
+        if (node.type.name === "heading" && pos <= offset) expected = node.textContent;
+      });
+      for (const source of ["caret", "viewport", "viewport", "caret"] as const)
+        expect(semanticPositionFromVisualDocument(doc, offset, source).headingText).toBe(
+          expected,
+        );
+    }
+  });
+
+  it("does not index the whole document for repeated IME selection reports", () => {
+    const doc = schema.node("doc", null, [
+      schema.node("heading", null, schema.text("章节")),
+      schema.node("paragraph", null, schema.text("细节")),
+    ]);
+    const scan = vi.spyOn(doc, "descendants");
+    for (const offset of [5, 6, 7, 5])
+      expect(semanticPositionFromVisualDocument(doc, offset).headingText).toBe("章节");
+    semanticPositionFromVisualDocument(doc, 5, "viewport");
+    semanticPositionFromVisualDocument(doc, 6);
+    expect(scan).not.toHaveBeenCalled();
+    for (const offset of [5, 6, 7])
+      expect(semanticPositionFromVisualDocument(doc, offset, "viewport").headingText).toBe(
+        "章节",
+      );
+    expect(scan).toHaveBeenCalledOnce();
+  });
+
   it("maps a source position back to nearby text instead of the document start", () => {
     const markdown = [
       "# 第一章",

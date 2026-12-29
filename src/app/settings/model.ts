@@ -18,12 +18,36 @@ export type AppLocale = (typeof SUPPORTED_LOCALES)[number];
 export type AutoSaveMode = (typeof AUTO_SAVE_MODES)[number];
 export type StartupBehavior = (typeof STARTUP_BEHAVIORS)[number];
 
+export type AppTheme = "light" | "paper" | "dark" | "system";
+export const NOTEBOOK_MARKS = ["orbit", "mountain", "sun", "petal", "moon"] as const;
+export const COVER_STYLES = ["gallery", "cloth", "horizon"] as const;
+export type NotebookMark = (typeof NOTEBOOK_MARKS)[number];
+export type CoverStyle = (typeof COVER_STYLES)[number];
+export type ProseSpacing = "compact" | "standard" | "relaxed";
+
+export const DEFAULT_TYPOGRAPHY = {
+  editorFontSize: 16,
+  contentWidth: 1080,
+  proseFont: "system",
+  lineSpacing: "standard",
+  paragraphSpacing: "standard",
+} as const;
+
 export interface AppSettings {
+  readonly theme: AppTheme;
+  readonly proseFont: "system" | "serif";
+  readonly lineSpacing: ProseSpacing;
+  readonly paragraphSpacing: ProseSpacing;
   readonly locale: AppLocale;
   readonly editorFontSize: number;
   readonly contentWidth: number;
   readonly showCodeLineNumbers: boolean;
   readonly showTypingHints: boolean;
+  readonly outlineDepth: number;
+  readonly diagramStyle: "engineering" | "sketch";
+  readonly showNotebookCovers: boolean;
+  readonly notebookMark: NotebookMark;
+  readonly coverStyle: CoverStyle;
   readonly showFavorites: boolean;
   readonly searchHistoryLimit: number;
   readonly checkUpdatesOnStartup: boolean;
@@ -36,10 +60,15 @@ export interface AppSettings {
 
 export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = Object.freeze({
   locale: "zh-CN",
-  editorFontSize: 16,
-  contentWidth: 920,
+  theme: "light",
+  ...DEFAULT_TYPOGRAPHY,
   showCodeLineNumbers: true,
   showTypingHints: true,
+  outlineDepth: 4,
+  diagramStyle: "engineering",
+  showNotebookCovers: false,
+  notebookMark: "orbit",
+  coverStyle: "gallery",
   showFavorites: true,
   searchHistoryLimit: DEFAULT_SEARCH_HISTORY_LIMIT,
   checkUpdatesOnStartup: true,
@@ -58,6 +87,10 @@ function clampNumber(
 ): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   return Math.min(maximum, Math.max(minimum, Math.round(value)));
+}
+
+function spacing(value: unknown): ProseSpacing {
+  return value === "compact" || value === "relaxed" ? value : "standard";
 }
 
 function booleanOr(value: unknown, fallback: boolean): boolean {
@@ -84,6 +117,15 @@ export function normalizeAppSettings(value: unknown): AppSettings {
 
   return {
     locale: isAppLocale(candidate.locale) ? candidate.locale : DEFAULT_APP_SETTINGS.locale,
+    theme:
+      candidate.theme === "paper" ||
+      candidate.theme === "dark" ||
+      candidate.theme === "system"
+        ? candidate.theme
+        : "light",
+    proseFont: candidate.proseFont === "serif" ? "serif" : "system",
+    lineSpacing: spacing(candidate.lineSpacing),
+    paragraphSpacing: spacing(candidate.paragraphSpacing),
     editorFontSize: clampNumber(
       candidate.editorFontSize,
       DEFAULT_APP_SETTINGS.editorFontSize,
@@ -104,6 +146,23 @@ export function normalizeAppSettings(value: unknown): AppSettings {
       candidate.showTypingHints,
       DEFAULT_APP_SETTINGS.showTypingHints,
     ),
+    outlineDepth: clampNumber(
+      candidate.outlineDepth,
+      DEFAULT_APP_SETTINGS.outlineDepth,
+      1,
+      6,
+    ),
+    diagramStyle: candidate.diagramStyle === "sketch" ? "sketch" : "engineering",
+    showNotebookCovers: booleanOr(
+      candidate.showNotebookCovers,
+      DEFAULT_APP_SETTINGS.showNotebookCovers,
+    ),
+    notebookMark:
+      NOTEBOOK_MARKS.find((mark) => mark === candidate.notebookMark) ??
+      DEFAULT_APP_SETTINGS.notebookMark,
+    coverStyle:
+      COVER_STYLES.find((style) => style === candidate.coverStyle) ??
+      DEFAULT_APP_SETTINGS.coverStyle,
     showFavorites: booleanOr(candidate.showFavorites, DEFAULT_APP_SETTINGS.showFavorites),
     searchHistoryLimit: normalizeSearchHistoryLimit(candidate.searchHistoryLimit),
     checkUpdatesOnStartup: booleanOr(

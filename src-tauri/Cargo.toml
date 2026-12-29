@@ -1,6 +1,6 @@
 [package]
 name = "notespace"
-version = "0.2.6"
+version = "0.3.0"
 description = "NoteSpace, a local-first Markdown and text editor"
 edition = "2021"
 license = "UNLICENSED"
@@ -21,6 +21,10 @@ serde_json = "=1.0.151"
 tauri = { version = "=2.11.5", features = ["protocol-asset"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+aho-corasick = "=1.1.5"
+icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
+percent-encoding = "=2.3.2"
+web_atoms = "=0.2.6"
 arboard = { version = "=3.6.1", default-features = false, features = ["image-data"] }
 base64 = { version = "=0.22.1", default-features = false, features = ["std"] }
 cap-fs-ext = "=4.0.3"
@@ -35,8 +39,14 @@ rfd = { version = "=0.17.2", default-features = true }
 trash = "=5.2.6"
 ureq = { version = "=3.4.0", default-features = false, features = ["rustls"] }
 
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+rustix = { version = "=1.1.4", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "=0.6.4", default-features = false, features = ["std"] }
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSPasteboard", "NSBitmapImageRep", "NSImageRep", "NSPrintInfo", "NSPrintOperation"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSBitmapImageRep", "NSImageRep", "NSPrintInfo", "NSPrintOperation"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSDictionary", "NSURL", "NSGeometry"] }
 objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "WKWebView", "objc2-app-kit"] }

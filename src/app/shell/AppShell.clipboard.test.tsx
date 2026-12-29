@@ -48,6 +48,9 @@ const savedImage = (documentPath: string, directoryPath?: string): SavedClipboar
 });
 
 class ClipboardFixtureAdapter extends DemoDesktopAdapter {
+  async selectLocalImages() {
+    return [ROOT_A + "/图片 1.png", ROOT_B + "/图(二).jpg"];
+  }
   private rootIndex = 0;
   readonly contents = new Map([
     [NOTE_A, "# Alpha\n"],
@@ -127,6 +130,7 @@ async function setup() {
 
 async function addWorkspace(name: string) {
   fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "工作区与窗口" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "添加工作区…" }));
   await screen.findByRole("button", { name: `折叠工作区 · ${name}` });
 }
@@ -159,6 +163,44 @@ async function paste(path: string, kind: "image" | "native-fallback" = "image") 
 }
 
 describe("workspace clipboard image integration", () => {
+  it("previews attachment names before copy and preserves direct links on cancellation", async () => {
+    const { adapter } = await setup();
+    const preview = ["./图片.png", "./图-1.jpg"];
+    const copy = vi.fn(async () => preview);
+    Object.assign(adapter, { collectLocalImages: copy });
+    const insert = editors.get(NOTE_A)!.onImagePaste!;
+    const start = () => insert({ from: 1, to: 1 }, {});
+    let request: ReturnType<typeof start>;
+    act(() => {
+      request = start();
+    });
+    fireEvent.click(await screen.findByText("取消"));
+    await expect(request!).resolves.toBe("");
+    expect(copy).toHaveBeenCalledTimes(1);
+    act(() => {
+      request = start();
+    });
+    fireEvent.click(await screen.findByText("复制到附件目录"));
+    await expect(request!).resolves.toBe("![](./图片.png)\n\n![](./图-1.jpg)");
+    expect(copy).toHaveBeenLastCalledWith(NOTE_A, null, expect.any(Array), preview);
+  });
+  it("inserts selected or dropped local images as ordered links without using the screenshot clipboard", async () => {
+    const { adapter, saveImage } = await setup();
+    const pick = vi.spyOn(adapter, "selectLocalImages");
+    const insert = editors.get(NOTE_A)!.onImagePaste!;
+    const names = ["图片 1.png", "图(二).jpg"];
+    for (const kind of [{}, { droppedNames: names }]) {
+      await act(async () =>
+        expect(await insert({ from: 1, to: 1 }, kind)).toBe(
+          "![](图片%201.png)\n\n![](../beta/图%28二%29.jpg)",
+        ),
+      );
+    }
+    expect(pick).toHaveBeenLastCalledWith("zh-CN", names);
+    pick.mockResolvedValueOnce([]);
+    await act(async () => expect(await insert({ from: 1, to: 1 }, {})).toBe(""));
+    expect(saveImage).not.toHaveBeenCalled();
+  });
   it("defaults to the Markdown folder, including a standalone file", async () => {
     const { saveImage } = await setup();
     expect(await paste(NOTE_A)).toBe("![](./paste.png)");

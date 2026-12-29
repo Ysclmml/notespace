@@ -1,0 +1,46 @@
+diff --git a/lib/index.js b/lib/index.js
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -263,4 +263,5 @@
+ 					if (e.detail.id === this.#eventUniqId) {
+ 						this.#status = "resolved";
++						clearTimeout(timeout);
+ 						this.#removeListener();
+ 						e.stopImmediatePropagation();
+@@ -268,5 +269,5 @@
+ 					}
+ 				};
+-				this.#waitTimeout(() => {
++				const timeout = this.#waitTimeout(() => {
+ 					if (this.#status === "pending") this.#status = "rejected";
+ 					this.#removeListener();
+@@ -286,5 +287,5 @@
+ 		};
+ 		this.#waitTimeout = (ifTimeout) => {
+-			setTimeout(() => {
++			return setTimeout(() => {
+ 				ifTimeout();
+ 			}, this.type.timeout);
+diff --git a/src/timer/timer.ts b/src/timer/timer.ts
+--- a/src/timer/timer.ts
++++ b/src/timer/timer.ts
+@@ -40,4 +40,5 @@
+         if (e.detail.id === this.#eventUniqId) {
+           this.#status = 'resolved'
++          clearTimeout(timeout)
+           this.#removeListener()
+           e.stopImmediatePropagation()
+@@ -46,5 +47,5 @@
+       }
+ 
+-      this.#waitTimeout(() => {
++      const timeout = this.#waitTimeout(() => {
+         if (this.#status === 'pending') this.#status = 'rejected'
+ 
+@@ -75,5 +76,5 @@
+   /// @internal
+   #waitTimeout = (ifTimeout: () => void) => {
+-    setTimeout(() => {
++    return setTimeout(() => {
+       ifTimeout()
+     }, this.type.timeout)

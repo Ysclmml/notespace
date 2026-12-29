@@ -20,16 +20,25 @@ function props(overrides: Partial<RestoreNoticeProps> = {}): RestoreNoticeProps 
   };
 }
 
-function expandDetails() {
+function openReview() {
   const summary = screen.getByText(/查看详情与处理|View details and actions/);
   fireEvent.click(summary);
-  return summary.closest("details")!;
+  return screen.getByRole("dialog");
 }
 
 describe("RestoreNotice", () => {
   it("renders nothing when no locations failed", () => {
     const { container } = render(<RestoreNotice {...props({ entries: [] })} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("does not reopen a previous review for a new failure", () => {
+    const { rerender } = render(<RestoreNotice {...props()} />);
+    openReview();
+    rerender(<RestoreNotice {...props({ entries: [] })} />);
+    rerender(<RestoreNotice {...props()} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("status")).toBeVisible();
   });
 
   it("deduplicates by kind and exact path without changing the input", () => {
@@ -41,7 +50,7 @@ describe("RestoreNotice", () => {
     ]);
     render(<RestoreNotice {...props({ entries })} />);
     expect(screen.getByRole("status")).toHaveTextContent("1 个工作区、1 个文件");
-    const details = expandDetails();
+    const details = openReview();
     expect(within(details).getAllByRole("listitem")).toHaveLength(2);
     expect(entries).toHaveLength(3);
   });
@@ -55,14 +64,14 @@ describe("RestoreNotice", () => {
       render(<RestoreNotice {...props({ locale })} />);
       expect(screen.getByRole("complementary", { name: title })).toBeVisible();
       expect(screen.getByRole("status")).toHaveTextContent(count);
-      const details = screen
-        .getByText(/查看详情与处理|View details and actions/)
-        .closest("details")!;
-      expect(details).not.toHaveAttribute("open");
-      expandDetails();
-      expect(details).toHaveAttribute("open");
-      expect(screen.getByText("/test-fixtures/offline-workspace")).toBeVisible();
       expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByText("/test-fixtures/offline-workspace")).toBeNull();
+      const details = openReview();
+      expect(details).toHaveAccessibleName(title);
+      expect(screen.getByText("/test-fixtures/offline-workspace")).toBeVisible();
+      fireEvent.click(within(details).getByRole("button", { name: /^(关闭|Close)$/ }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByRole("status")).toHaveTextContent(count);
       expect(screen.queryByRole("alert")).toBeNull();
     },
   );
@@ -72,7 +81,7 @@ describe("RestoreNotice", () => {
     const { container } = render(
       <RestoreNotice {...props({ entries: [{ kind: "document", path }] })} />,
     );
-    expandDetails();
+    openReview();
     const displayedPath = container.querySelector(".restore-notice__path");
     expect(displayedPath?.textContent).toBe(path);
     expect(displayedPath).toHaveAttribute("dir", "auto");
@@ -82,7 +91,7 @@ describe("RestoreNotice", () => {
   it("routes retry, forget and folder selection only after explicit actions", () => {
     const callbacks = props();
     render(<RestoreNotice {...callbacks} />);
-    expandDetails();
+    openReview();
     expect(callbacks.onRetry).not.toHaveBeenCalled();
     expect(callbacks.onForget).not.toHaveBeenCalled();
     expect(callbacks.onChooseWorkspace).not.toHaveBeenCalled();
@@ -103,7 +112,7 @@ describe("RestoreNotice", () => {
   it("disables both actions for pending paths and leaves other entries usable", () => {
     const callbacks = props({ pendingPaths: ["/test-fixtures/offline-workspace"] });
     const { rerender } = render(<RestoreNotice {...callbacks} />);
-    expandDetails();
+    openReview();
     const rows = screen.getAllByRole("listitem");
     const workspaceRow = rows[0]!;
     const documentRow = rows[1]!;
@@ -128,7 +137,7 @@ describe("RestoreNotice", () => {
         {...props({ entries: [{ kind: "document", path: "/test-fixtures/a.md" }] })}
       />,
     );
-    expandDetails();
+    openReview();
     expect(screen.queryByRole("button", { name: "选择文件夹…" })).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("1 个文件");
   });

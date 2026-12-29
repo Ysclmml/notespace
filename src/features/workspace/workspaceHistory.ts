@@ -1,13 +1,44 @@
+import { NOTEBOOK_MARKS, type NotebookMark } from "../../app/settings/model";
+
+export const workspaceColors = {
+  blue: "#3568cc",
+  teal: "#117d72",
+  moss: "#538139",
+  amber: "#b96921",
+  red: "#c14945",
+  rose: "#b04579",
+  plum: "#7452bb",
+  slate: "#516176",
+};
+export type WorkspaceColor = keyof typeof workspaceColors;
+export interface WorkspaceAppearance {
+  mark: NotebookMark;
+  color: WorkspaceColor;
+}
+
+// Keep the user's notebook symbol and a stable cover when roots are
+// reordered, closed or filtered. Explicit choices always take precedence.
+const covers = ["teal", "blue", "plum", "amber", "moss", "rose", "slate"] as const;
+export function defaultCover(path: string, mark: NotebookMark): WorkspaceAppearance {
+  let code = 0;
+  for (const ch of path) code = (code * 31 + ch.codePointAt(0)!) >>> 0;
+  return { mark, color: covers[code % covers.length]! };
+}
+
 export const WORKSPACE_HISTORY_STORAGE_KEY = "markdown-workspace.workspaces.v1";
 
 const MAX_RECENT_ITEMS = 12;
 const MAX_IMAGE_DIRECTORY_LENGTH = 4096;
+
+export type TreeMode = "markdown" | "editable" | "all";
 
 export interface RememberedWorkspace {
   readonly path: string;
   readonly name: string;
   readonly lastOpenedAt: number;
   readonly showHidden?: boolean;
+  readonly treeMode?: TreeMode;
+  readonly appearance?: WorkspaceAppearance;
   readonly imageDirectoryPath?: string | null;
 }
 
@@ -62,12 +93,24 @@ function validFile(value: unknown): value is RememberedFile {
 }
 
 function normalizeWorkspace(workspace: RememberedWorkspace): RememberedWorkspace {
-  const { path, name, lastOpenedAt, showHidden, imageDirectoryPath } = workspace;
+  const { path, name, lastOpenedAt, showHidden, treeMode, imageDirectoryPath } = workspace;
   return {
     path,
     name,
     lastOpenedAt,
+    ...(workspace.appearance &&
+    NOTEBOOK_MARKS.includes(workspace.appearance.mark) &&
+    typeof workspace.appearance.color === "string" &&
+    Object.hasOwn(workspaceColors, workspace.appearance.color)
+      ? {
+          appearance: {
+            mark: workspace.appearance.mark,
+            color: workspace.appearance.color,
+          },
+        }
+      : {}),
     ...(typeof showHidden === "boolean" ? { showHidden } : {}),
+    ...(treeMode === "markdown" || treeMode === "all" ? { treeMode } : {}),
     ...(imageDirectoryPath !== undefined
       ? { imageDirectoryPath: normalizeWorkspaceImageDirectoryPath(imageDirectoryPath) }
       : {}),
@@ -187,6 +230,8 @@ export function rememberWorkspace(
       ? previous?.imageDirectoryPath
       : workspace.imageDirectoryPath;
   const remembered = normalizeWorkspace({
+    treeMode: previous?.treeMode,
+    appearance: previous?.appearance,
     ...workspace,
     ...(showHidden !== undefined ? { showHidden } : {}),
     ...(imageDirectoryPath !== undefined ? { imageDirectoryPath } : {}),
@@ -203,6 +248,43 @@ export function rememberWorkspace(
       ...state.recentWorkspaces.filter((item) => item.path !== workspace.path),
     ].slice(0, MAX_RECENT_ITEMS),
     activeWorkspacePath: workspace.path,
+  };
+}
+
+export function setWorkspaceAppearance(
+  state: WorkspaceHistoryState,
+  path: string,
+  appearance?: WorkspaceAppearance,
+): WorkspaceHistoryState {
+  const update = (item: RememberedWorkspace) =>
+    item.path === path ? normalizeWorkspace({ ...item, appearance }) : item;
+  return {
+    ...state,
+    openWorkspaces: state.openWorkspaces.map(update),
+    recentWorkspaces: state.recentWorkspaces.map(update),
+  };
+}
+
+export function getWorkspaceTreeMode(state: WorkspaceHistoryState, path: string): TreeMode {
+  return (
+    (
+      state.openWorkspaces.find((item) => item.path === path) ??
+      state.recentWorkspaces.find((item) => item.path === path)
+    )?.treeMode ?? "editable"
+  );
+}
+
+export function setWorkspaceTreeMode(
+  state: WorkspaceHistoryState,
+  path: string,
+  treeMode: TreeMode,
+): WorkspaceHistoryState {
+  const update = (workspace: RememberedWorkspace) =>
+    workspace.path === path ? { ...workspace, treeMode } : workspace;
+  return {
+    ...state,
+    openWorkspaces: state.openWorkspaces.map(update),
+    recentWorkspaces: state.recentWorkspaces.map(update),
   };
 }
 

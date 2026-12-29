@@ -1,14 +1,12 @@
+import { copyPlainText, showCopyResult } from "../editor/copyFeedback";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import {
-  HighlightStyle,
-  syntaxHighlighting,
-  type LanguageDescription,
-} from "@codemirror/language";
+import { syntaxHighlighting, type LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import {
   Compartment,
   EditorSelection,
   EditorState,
+  Text,
   Transaction,
   type Extension,
 } from "@codemirror/state";
@@ -21,7 +19,8 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
+import { sourceHistory, normalizedSource, type HistorySlot } from "../editor/tabHistory";
+import { codeHighlightStyle } from "../editor/codeHighlightStyle";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { mergeCompositionChange, sharedTextChange } from "../editor/sharedTextChange";
@@ -41,6 +40,8 @@ export interface CodeFileViewSnapshot {
 export interface CodeFilePreviewProps {
   readonly path: string;
   readonly instanceId?: string;
+  readonly editorKey?: number;
+  readonly historySlot?: HistorySlot;
   readonly content: string;
   readonly language: string;
   readonly startLine?: number;
@@ -80,6 +81,7 @@ interface LivePreviewProps {
 }
 
 interface InitialPreviewConfig {
+  readonly historySlot?: HistorySlot;
   readonly codeWrap: boolean;
   readonly content: string;
   readonly editable: boolean;
@@ -93,8 +95,8 @@ const previewTheme = EditorView.theme({
   "&": {
     height: "100%",
     minWidth: "0",
-    backgroundColor: "#fbfbfc",
-    color: "#252a32",
+    backgroundColor: "var(--paper-1)",
+    color: "var(--ink-900)",
   },
   ".cm-scroller": {
     overflow: "auto",
@@ -117,9 +119,9 @@ const previewTheme = EditorView.theme({
     fontFamily: "inherit",
   },
   ".cm-gutters": {
-    borderRight: "1px solid #e7e9ee",
-    backgroundColor: "#f7f8fa",
-    color: "#9299a5",
+    borderRight: "1px solid var(--line-200)",
+    backgroundColor: "var(--paper-2)",
+    color: "var(--ink-500)",
   },
   ".cm-gutterElement": {
     boxSizing: "border-box",
@@ -127,36 +129,21 @@ const previewTheme = EditorView.theme({
     paddingRight: "10px",
   },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": {
-    backgroundColor: "#b8cff8",
+    backgroundColor: "var(--selection)",
   },
   ".cm-content ::selection": {
-    color: "#17233a",
-    backgroundColor: "#b8cff8",
+    color: "var(--selection-ink)",
+    backgroundColor: "var(--selection)",
   },
   ".cm-activeLine": {
-    backgroundColor: "rgba(65, 105, 180, 0.12)",
+    backgroundColor: "var(--code-active-line)",
   },
   ".cm-activeLineGutter": {
-    color: "#44546b",
-    backgroundColor: "#dbe5f5",
+    color: "var(--ink-700)",
+    backgroundColor: "var(--code-active-gutter)",
   },
   ".cm-focused": { outline: "none" },
 });
-
-// Keep the code surfaces visibly distinct from plain text even in the light
-// desktop theme. These colors intentionally match the visual Markdown code
-// blocks so the main tab, popover and right-side preview use one vocabulary.
-const previewHighlightStyle = HighlightStyle.define([
-  { tag: tags.comment, color: "#738092", fontStyle: "italic" },
-  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: "#7048b8" },
-  { tag: [tags.string, tags.special(tags.string)], color: "#5f8f3e" },
-  { tag: [tags.number, tags.bool, tags.null], color: "#b45f36" },
-  { tag: [tags.typeName, tags.className, tags.namespace], color: "#276f85" },
-  { tag: [tags.function(tags.variableName), tags.labelName], color: "#245fa8" },
-  { tag: [tags.propertyName, tags.attributeName], color: "#8a4f82" },
-  { tag: [tags.variableName, tags.name], color: "#303947" },
-  { tag: [tags.punctuation, tags.bracket], color: "#6c7482" },
-]);
 
 const LANGUAGE_LABELS: Readonly<Record<string, string>> = {
   csharp: "C#",
@@ -197,25 +184,16 @@ function resolveLanguageDescription(language: string): LanguageDescription | und
   );
 }
 
-function targetLineStart(content: string, startLine: number, targetLine?: number) {
-  if (!targetLine) return undefined;
-  const localLine = targetLine - startLine + 1;
-  if (localLine < 1) return undefined;
-  const lines = content.split("\n");
-  if (localLine > lines.length) return undefined;
-  let position = 0;
-  for (let index = 1; index < localLine; index += 1) {
-    position += (lines[index - 1]?.length ?? 0) + 1;
-  }
-  return position;
-}
-
 function targetLineDecorations(
-  content: string,
+  content: Text,
   startLine: number,
   targetLine?: number,
 ): { decoration: Extension; position?: number } {
-  const position = targetLineStart(content, startLine, targetLine);
+  const localLine = targetLine ? targetLine - startLine + 1 : 0;
+  const position =
+    Number.isInteger(localLine) && localLine > 0 && localLine <= content.lines
+      ? content.line(localLine).from
+      : undefined;
   return {
     decoration:
       position === undefined
@@ -246,24 +224,11 @@ function lineNumberExtensions(showLineNumbers: boolean, startLine: number): Exte
     : [];
 }
 
-async function copyText(value: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value);
-    return;
-  }
-  const textarea = document.createElement("textarea");
-  textarea.value = value;
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  document.body.append(textarea);
-  textarea.select();
-  document.execCommand("copy");
-  textarea.remove();
-}
-
 export function CodeFilePreview({
   path,
   instanceId,
+  editorKey,
+  historySlot,
   content,
   language,
   startLine = 1,
@@ -284,6 +249,7 @@ export function CodeFilePreview({
   onOpenSide,
   onClose,
 }: CodeFilePreviewProps) {
+  const viewIdentity = editorKey ?? path;
   const editable = requestedEditable && !readOnly;
   const variant = requestedVariant ?? (compact ? "popover" : "tab");
   const hostRef = useRef<HTMLDivElement>(null);
@@ -293,6 +259,7 @@ export function CodeFilePreview({
   const finishCompositionRef = useRef<() => void>(() => {});
   const livePropsRef = useRef<LivePreviewProps>({ editable, onChange, onViewChange });
   const currentConfigRef = useRef<InitialPreviewConfig>({
+    historySlot,
     codeWrap,
     content,
     editable,
@@ -301,7 +268,9 @@ export function CodeFilePreview({
     targetLine,
     initialView,
   });
-  const [copied, setCopied] = useState(false);
+  const comparePosition = useRef<{ position: number; view: EditorView } | null>(null);
+  const [pinnedLine, setPinnedLine] = useState<number>();
+
   const find = usePageFind(findRequest, onFindRequestConsumed);
   const { targetRef: findTargetRef, refresh: refreshFind } = find;
   const compartments = useMemo<PreviewCompartments>(
@@ -321,6 +290,7 @@ export function CodeFilePreview({
 
   useLayoutEffect(() => {
     currentConfigRef.current = {
+      historySlot,
       codeWrap,
       content,
       editable,
@@ -329,9 +299,18 @@ export function CodeFilePreview({
       targetLine,
       initialView,
     };
-  }, [codeWrap, content, editable, initialView, showLineNumbers, startLine, targetLine]);
+  }, [
+    codeWrap,
+    content,
+    editable,
+    historySlot,
+    initialView,
+    showLineNumbers,
+    startLine,
+    targetLine,
+  ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     const initial = currentConfigRef.current;
@@ -348,25 +327,25 @@ export function CodeFilePreview({
         selectionTo: selection.to,
       });
     };
+    // Use CodeMirror's line coordinates even when the input has CRLFs.
+    const doc = Text.of(initial.content.split(/\r\n?|\n/u));
     const initialHighlight = targetLineDecorations(
-      initial.content,
+      doc,
       initial.startLine,
       initial.targetLine,
     );
-    const state = EditorState.create({
-      doc: initial.content,
+    const source = sourceHistory(initial.historySlot, initial.content);
+    const state = source.create({
+      doc,
       selection: EditorSelection.range(
         initialHighlight.position ??
-          Math.max(
-            0,
-            Math.min(initial.initialView?.selectionFrom ?? 0, initial.content.length),
-          ),
+          Math.max(0, Math.min(initial.initialView?.selectionFrom ?? 0, doc.length)),
         initialHighlight.position ??
           Math.max(
             0,
             Math.min(
               initial.initialView?.selectionTo ?? initial.initialView?.selectionFrom ?? 0,
-              initial.content.length,
+              doc.length,
             ),
           ),
       ),
@@ -384,14 +363,20 @@ export function CodeFilePreview({
         compartments.language.of([]),
         highlightActiveLine(),
         drawSelection(),
-        syntaxHighlighting(previewHighlightStyle, { fallback: true }),
+        syntaxHighlighting(codeHighlightStyle, { fallback: true }),
         previewTheme,
         codeFindDecorations,
         EditorView.updateListener.of((update) => {
+          if (update.docChanged && comparePosition.current?.view === update.view) {
+            const pin = comparePosition.current;
+            pin.position = update.changes.mapPos(pin.position, 1);
+            setPinnedLine(update.state.doc.lineAt(pin.position).number);
+          }
           if (update.docChanged) refreshFind();
           if (update.docChanged && !applyingExternalContent && !pendingExternalContent) {
             const live = livePropsRef.current;
-            if (live.editable) live.onChange?.(update.state.doc.toString());
+            if (live.editable)
+              live.onChange?.(source.spelling.restore(update.state.doc.toString()));
           }
           if (update.selectionSet || update.docChanged) reportView(update.view);
         }),
@@ -411,6 +396,8 @@ export function CodeFilePreview({
       },
     });
     viewRef.current = view;
+    comparePosition.current = null;
+    setPinnedLine(undefined);
     findTargetRef.current = codeMirrorFindTarget(view, () => findCompositionRef.current());
     refreshFind();
     const applyExternalContent = (nextContent: string) => {
@@ -423,10 +410,15 @@ export function CodeFilePreview({
         view.dispatch({
           changes: change,
           annotations: Transaction.addToHistory.of(false),
-          effects: compartments.highlight.reconfigure(
-            targetLineDecorations(nextContent, config.startLine, config.targetLine)
-              .decoration,
-          ),
+          effects: config.targetLine
+            ? compartments.highlight.reconfigure(
+                targetLineDecorations(
+                  view.state.toText(nextContent),
+                  config.startLine,
+                  config.targetLine,
+                ).decoration,
+              )
+            : undefined,
         });
       } finally {
         applyingExternalContent = false;
@@ -434,12 +426,17 @@ export function CodeFilePreview({
         view.scrollDOM.scrollLeft = scrollLeft;
       }
     };
-    syncContentRef.current = (nextContent) => {
+    syncContentRef.current = (input) => {
+      // CodeMirror normalizes line endings on construction. Diff in that same
+      // coordinate space so CRs cannot reappear as edits and shift the caret.
+      const nextContent = normalizedSource(input);
       const current = view.state.doc.toString();
       if (pendingExternalContent) {
         pendingExternalContent.value = nextContent;
         return;
       }
+      if (input !== source.spelling.restore(current))
+        source.spelling.reset(input, nextContent);
       if (nextContent === current) return;
       if (livePropsRef.current.editable && (composing || view.composing)) {
         pendingExternalContent = {
@@ -490,6 +487,15 @@ export function CodeFilePreview({
     host.addEventListener("compositionend", onCompositionEnd);
     view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
     const restoreFrame = window.requestAnimationFrame(() => {
+      // A newer navigation or edit supersedes the initial restoration.
+      const latest = currentConfigRef.current;
+      if (
+        latest.targetLine !== initial.targetLine ||
+        latest.startLine !== initial.startLine ||
+        view.state.doc !== state.doc ||
+        !view.state.selection.eq(state.selection)
+      )
+        return;
       if (initialHighlight.position !== undefined) {
         view.dispatch({
           effects: EditorView.scrollIntoView(initialHighlight.position, { y: "center" }),
@@ -512,12 +518,13 @@ export function CodeFilePreview({
       finishCompositionRef.current = () => {};
       if (viewRef.current === view) viewRef.current = null;
       findTargetRef.current = null;
+      if (!pendingExternalContent) source.remember(view.state);
       view.destroy();
     };
     // The mounted view is updated through compartments below instead of being rebuilt.
-  }, [compartments, findTargetRef, instanceId, path, refreshFind]);
+  }, [compartments, findTargetRef, instanceId, viewIdentity, refreshFind]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     syncContentRef.current(content);
   }, [content]);
 
@@ -550,30 +557,35 @@ export function CodeFilePreview({
     });
   }, [codeWrap, compartments]);
 
-  useEffect(() => {
+  // Publish the destination and its decoration in the same commit as the
+  // line number. Passive content changes must not reposition the selection.
+  const lastTarget = useRef<{
+    view: EditorView;
+    startLine: number;
+    targetLine?: number;
+  } | null>(null);
+  useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const highlight = targetLineDecorations(
-      view.state.doc.toString(),
+    const previous = lastTarget.current;
+    lastTarget.current = { view, startLine, targetLine };
+    if (previous?.view !== view) return; // Already initialized by the constructor.
+    const { decoration, position } = targetLineDecorations(
+      view.state.doc,
       startLine,
       targetLine,
     );
-    view.dispatch({
-      effects: compartments.highlight.reconfigure(highlight.decoration),
-    });
-  }, [compartments, content, startLine, targetLine]);
-
-  useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    const position = targetLineStart(view.state.doc.toString(), startLine, targetLine);
-    if (position !== undefined) {
+    const navigate = previous.startLine !== startLine || previous.targetLine !== targetLine;
+    const highlight = compartments.highlight.reconfigure(decoration);
+    if (navigate && position !== undefined) {
       view.dispatch({
         selection: EditorSelection.cursor(position),
-        effects: EditorView.scrollIntoView(position, { y: "center" }),
+        effects: [highlight, EditorView.scrollIntoView(position, { y: "center" })],
       });
+    } else {
+      view.dispatch({ effects: highlight });
     }
-  }, [instanceId, path, startLine, targetLine]);
+  }, [compartments, content, instanceId, viewIdentity, startLine, targetLine]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -603,7 +615,7 @@ export function CodeFilePreview({
     return () => {
       disposed = true;
     };
-  }, [compartments, instanceId, language, path]);
+  }, [compartments, instanceId, language, viewIdentity]);
 
   const isChinese = locale === "zh-CN";
   const className = `code-file-preview code-file-preview--${variant}`;
@@ -631,6 +643,53 @@ export function CodeFilePreview({
           )}
         </div>
         <div className="code-file-preview__actions">
+          {variant === "tab" && (
+            <div className="code-file-preview__pins">
+              <button
+                type="button"
+                title={
+                  isChinese
+                    ? "标记当前行，再次点击与光标位置互换"
+                    : "Pin the current line, then swap positions"
+                }
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const view = viewRef.current;
+                  if (!view || view.composing || findCompositionRef.current()) return;
+                  const prior = comparePosition.current;
+                  const position = view.state.selection.main.head;
+                  comparePosition.current = { position, view };
+                  setPinnedLine(view.state.doc.lineAt(position).number);
+                  if (prior?.view === view && prior.position !== position) {
+                    view.dispatch({
+                      selection: EditorSelection.cursor(prior.position),
+                      effects: EditorView.scrollIntoView(prior.position, { y: "center" }),
+                      annotations: Transaction.addToHistory.of(false),
+                    });
+                  }
+                }}
+              >
+                {pinnedLine
+                  ? "↔ L" + (startLine + pinnedLine - 1)
+                  : isChinese
+                    ? "标记行"
+                    : "Pin line"}
+              </button>
+              {pinnedLine && (
+                <button
+                  type="button"
+                  aria-label={isChinese ? "清除行标记" : "Clear line pin"}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    comparePosition.current = null;
+                    setPinnedLine(undefined);
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          )}
           {onOpenSide && (
             <button onClick={onOpenSide} type="button">
               {isChinese ? "在右侧打开" : "Open on right"}
@@ -643,16 +702,14 @@ export function CodeFilePreview({
           )}
           <button
             onClick={() => {
-              void copyText(viewRef.current?.state.doc.toString() ?? content)
-                .then(() => {
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1400);
-                })
-                .catch(() => setCopied(false));
+              void copyPlainText(viewRef.current?.state.doc.toString() ?? content).then(
+                () => showCopyResult(true, isChinese),
+                () => showCopyResult(false, isChinese),
+              );
             }}
             type="button"
           >
-            {copied ? (isChinese ? "已复制" : "Copied") : isChinese ? "复制" : "Copy"}
+            {isChinese ? "复制" : "Copy"}
           </button>
           {onClose && (
             <button

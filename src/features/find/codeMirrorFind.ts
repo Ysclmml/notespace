@@ -1,3 +1,4 @@
+import { commonmarkLanguage } from "@codemirror/lang-markdown";
 import { isolateHistory } from "@codemirror/commands";
 import { EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
@@ -39,9 +40,48 @@ export const codeFindDecorations = StateField.define<DecorationSet>({
 export function codeMirrorFindTarget(
   view: EditorView,
   isComposing: () => boolean = () => false,
+  markdown = false,
 ): PageFindTarget {
+  const fences = new WeakMap<object, FindMatch[]>();
   return {
-    matches: (query) => findTextMatches(view.state.doc.toString(), query),
+    canSkipCode: markdown,
+    selection: () => view.state.selection.main,
+    version: () => view.state.doc,
+    preview: ({ from, to }) => {
+      const doc = view.state.doc;
+      return {
+        before: doc.sliceString(Math.max(doc.lineAt(from).from, from - 24), from),
+        hit: doc.sliceString(from, Math.min(from + 64, to)),
+        after: doc.sliceString(to, Math.min(doc.lineAt(to).to, to + 24)),
+      };
+    },
+    matches: (query, options) => {
+      if (!query) return [];
+      const doc = view.state.doc;
+      const text = doc.toString();
+      const matches = findTextMatches(text, query, options);
+      if (!markdown || !options?.skipCode || !matches.length) return matches;
+      let ranges = fences.get(doc);
+      if (!ranges) {
+        const blocks: FindMatch[] = [];
+        commonmarkLanguage.parser.parse(text).iterate({
+          enter(node) {
+            if (node.name === "FencedCode" || node.name === "CodeBlock") {
+              blocks.push({ from: node.from, to: node.to });
+              return false;
+            }
+          },
+        });
+        ranges = blocks;
+        fences.set(doc, blocks);
+      }
+      const blocks = ranges;
+      let i = 0;
+      return matches.filter((m) => {
+        while (i < blocks.length && blocks[i]!.to <= m.from) i++;
+        return i === blocks.length || blocks[i]!.from >= m.to;
+      });
+    },
     highlight(matches, current, reveal) {
       const match = matches[current];
       view.dispatch({

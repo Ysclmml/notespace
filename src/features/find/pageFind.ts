@@ -3,26 +3,51 @@ export interface FindMatch {
   readonly to: number;
 }
 
-/** Literal, case-insensitive matching with UTF-16 positions usable by both editors. */
-export function findTextMatches(text: string, query: string): FindMatch[] {
+export interface FindOptions {
+  skipCode?: boolean;
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+}
+/** UTF-16 offsets work in both editor surfaces. */
+export function findTextMatches(
+  text: string,
+  query: string,
+  options: FindOptions = {},
+): FindMatch[] {
   if (!query) return [];
-  // RegExp's case folding retains source offsets (lowercasing can change length).
-  const pattern = query.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  const expression = new RegExp(pattern, "giu");
-  return Array.from(text.matchAll(expression), (match) => ({
+  return Array.from(text.matchAll(findExpression(query, options)), (match) => ({
     from: match.index,
     to: match.index + match[0].length,
   }));
 }
 
+export function findExpression(query: string, options: FindOptions = {}) {
+  // RegExp's case folding retains source offsets (lowercasing can change length).
+  const pattern = query.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const word = String.raw`[\p{L}\p{M}\p{N}_]`;
+  return new RegExp(
+    options.wholeWord ? "(?<!" + word + ")" + pattern + "(?!" + word + ")" : pattern,
+    options.caseSensitive ? "gu" : "giu",
+  );
+}
+
+export interface FindPreview {
+  before: string;
+  hit: string;
+  after: string;
+}
 export interface PageFindTarget {
-  matches: (query: string) => readonly FindMatch[];
+  selection?: () => FindMatch;
+  version?: () => object;
+  preview?: (match: FindMatch) => FindPreview;
+  canSkipCode?: boolean;
+  matches: (query: string, options?: FindOptions) => readonly FindMatch[];
   highlight: (matches: readonly FindMatch[], current: number, reveal: boolean) => void;
   focus: () => void;
   replace?: (matches: readonly FindMatch[], replacement: string) => ReplaceResult;
 }
 
-export type ReplaceResult = "replaced" | "blocked" | "composing" | "readonly";
+export type ReplaceResult = "stale" | "replaced" | "blocked" | "composing" | "readonly";
 
 export const MAX_REPLACE_MATCHES = 10_000;
 

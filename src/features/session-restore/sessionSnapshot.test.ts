@@ -1,3 +1,5 @@
+import { appStateReducer } from "../../app/state/reducer";
+import { findOpenLayout, moveLayouts, readLayouts, writeLayouts } from "./layouts";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -54,6 +56,7 @@ function editable(path: string, content = "Fresh disk body\n"): EditableDocument
 
 function addTab(state: AppState, id: string, path: string, view = createViewState()) {
   state.sessions[path] ??= {
+    editorKey: state.nextEditorKey++,
     id: path,
     path,
     text: "PRIVATE_UNSAVED_BODY",
@@ -107,6 +110,32 @@ function exampleSnapshot() {
 }
 
 describe("session browsing metadata", () => {
+  it("locates exact adjacent groups with live edits but never skips tabs or aliases paths", async () => {
+    const state = exampleState();
+    const snapshot = exampleSnapshot();
+    expect(findOpenLayout(state, snapshot)).toBeUndefined();
+    const restored = await reopenSessionSnapshot(snapshot, {
+      openDocument: async (path) => editable(path),
+    });
+    const live = appStateReducer(state, {
+      type: "session/add-layout",
+      state: restored!.state,
+      prefix: "copy-",
+    });
+    const target = live.editorGroups[3]!;
+    live.sessions["/fixtures/one.md"]!.dirty = true;
+    live.tabs[target.activeTabId!]!.current.view.visualScrollTop = 970;
+    expect(findOpenLayout(live, snapshot)).toEqual({
+      groupId: target.id,
+      tabId: target.activeTabId,
+    });
+    const left = live.editorGroups[2]!;
+    left.tabIds.reverse();
+    expect(findOpenLayout(live, snapshot)).toBeUndefined();
+    left.tabIds.reverse();
+    live.tabs[left.tabIds[0]!]!.current.path = "/different/one.md";
+    expect(findOpenLayout(live, snapshot)).toBeUndefined();
+  });
   it("stores current paths, group order, pinning and numeric views but no document text", () => {
     const state = exampleState();
     state.sessions["/fixtures/one.md"]!.dirty = true;
@@ -133,6 +162,7 @@ describe("session browsing metadata", () => {
       activeWorkspacePath: "/second",
     });
     expect(snapshot.workspacePaths).toEqual(["/fixtures", "/second"]);
+    expect(JSON.stringify(snapshot)).not.toContain("editorKey");
     expect(snapshot.activeWorkspacePath).toBe("/second");
     expect(snapshot.activeGroupIndex).toBe(1);
     expect(snapshot.groups[0]!.activeTabIndex).toBe(1);
@@ -273,6 +303,142 @@ describe("session browsing metadata", () => {
 });
 
 describe("reopenSessionSnapshot", () => {
+  it.each([4096, 4097])(
+    "limits complete metadata scans to 4096 unique paths (%i)",
+    async (count) => {
+      const state = exampleState();
+      const revision = "v1-32a-b1-de-abc-182-330";
+      state.sessions["/fixtures/one.md"]!.diskRevision = revision;
+      const snapshot = buildSessionSnapshot(state, {
+        workspacePaths: ["/fixtures"],
+        activeWorkspacePath: "/fixtures",
+      });
+      const nodes = Array.from({ length: count }, (_, i) => ({
+        name: i + ".md",
+        path: "/fixtures/sub/" + i + ".md",
+        relativePath: "sub/" + i + ".md",
+        kind: "markdown" as const,
+      }));
+      const inspectDocuments = vi.fn(async (paths: readonly string[]) =>
+        paths.map((path) => ({
+          path,
+          status: path.includes("/sub/") ? ("present" as const) : ("missing" as const),
+          revision: path === nodes.at(-1)?.path ? revision : undefined,
+        })),
+      );
+      const result = await reopenSessionSnapshot(
+        snapshot,
+        {
+          openDocument: async (path) => {
+            if (path === "/fixtures/one.md") throw Error("moved");
+            return { ...editable(path), diskRevision: revision };
+          },
+          inspectDocuments,
+        },
+        () => true,
+        async () => nodes,
+      );
+      expect(inspectDocuments).toHaveBeenCalledTimes(count === 4096 ? 17 : 1);
+      expect(result?.relocated.size).toBe(count === 4096 ? 1 : 0);
+    },
+  );
+
+  it("reopens a renamed file using Unix metadata and preserves shared views", async () => {
+    const state = exampleState();
+    state.sessions["/fixtures/one.md"]!.diskRevision = "v1-32a-b1-de-abc-182-330";
+    const snapshot = buildSessionSnapshot(state, {
+      workspacePaths: ["/fixtures"],
+      activeWorkspacePath: "/fixtures",
+    });
+    const path = "/fixtures/renamed.md";
+    const revision = "v1-32a-b1-de-abc-183-29";
+    const openDocument = vi.fn(async (p: string) => {
+      if (p === "/fixtures/one.md") throw Error("missing");
+      return { ...editable(p), diskRevision: revision };
+    });
+    const inspectDocuments = vi.fn(async (paths: readonly string[]) =>
+      paths.map((p) => ({
+        path: p,
+        status: p === path ? ("present" as const) : ("missing" as const),
+        revision,
+      })),
+    );
+    const moved = await reopenSessionSnapshot(
+      snapshot,
+      { openDocument, inspectDocuments },
+      () => true,
+      async () => [
+        { name: "renamed.md", path, relativePath: "renamed.md", kind: "markdown" },
+      ],
+    );
+    expect(moved?.skippedPaths).toEqual([]);
+    expect(moved?.relocated.get("/fixtures/one.md")).toBe(path);
+    expect(moved?.state.tabs[moved.state.activeTabId!]!.current.view.visualScrollTop).toBe(
+      240,
+    );
+    expect(
+      moved?.state.tabOrder.filter((id) => moved.state.tabs[id]?.current.path === path),
+    ).toHaveLength(2);
+    expect(openDocument.mock.calls.filter(([p]) => p === path)).toHaveLength(1);
+  });
+
+  it.each(["alias", "replaced", "blocked", "unreadable", "no-identity", "different-inode"])(
+    "does not guess a moved file for %s",
+    async (scenario) => {
+      const state = exampleState();
+      if (scenario !== "no-identity")
+        state.sessions["/fixtures/one.md"]!.diskRevision = "v1-32a-b1-de-abc-182-330";
+      const snapshot = buildSessionSnapshot(state, {
+        workspacePaths: ["/fixtures"],
+        activeWorkspacePath: "/fixtures",
+      });
+      const target = "/fixtures/a/one.md";
+      const nodes = (scenario === "alias" ? [target, "/fixtures/b/one.md"] : [target]).map(
+        (path) => ({
+          name: "one.md",
+          path,
+          kind: "markdown" as const,
+          relativePath: path.slice(10),
+        }),
+      );
+      const revision =
+        scenario === "different-inode"
+          ? "v1-32a-b1-de-def-184-90"
+          : "v1-32a-b1-de-abc-184-90";
+      const inspectDocuments = vi.fn(async (paths: readonly string[]) =>
+        paths.map((path) => ({
+          path,
+          status:
+            path === "/fixtures/one.md"
+              ? scenario === "unreadable"
+                ? ("unreadable" as const)
+                : ("missing" as const)
+              : ("present" as const),
+          revision,
+        })),
+      );
+      const restored = await reopenSessionSnapshot(
+        snapshot,
+        {
+          openDocument: async (path) => {
+            if (path === "/fixtures/one.md") throw Error("missing");
+            if (path === target && scenario === "blocked") throw Error("blocked");
+            return {
+              ...editable(path),
+              diskRevision: scenario === "replaced" ? "v1-32a-b1-de-dd-184-90" : revision,
+            };
+          },
+          inspectDocuments,
+        },
+        () => true,
+        async () => nodes,
+      );
+      expect(restored?.skippedPaths).toEqual(["/fixtures/one.md"]);
+      expect(restored?.state.sessions[target]).toBeUndefined();
+      if (scenario === "no-identity") expect(inspectDocuments).not.toHaveBeenCalled();
+    },
+  );
+
   it("preserves explicitly empty split groups without reviving filtered untitled tabs", async () => {
     const state = exampleState();
     state.editorGroups = [
@@ -316,6 +482,9 @@ describe("reopenSessionSnapshot", () => {
     expect(restored!.skippedPaths).toEqual([]);
     const { state } = restored!;
     expect(Object.keys(state.sessions)).toHaveLength(2);
+    expect(
+      new Set(Object.values(state.sessions).map((session) => session.editorKey)).size,
+    ).toBe(2);
     expect(state.sessions["/fixtures/one.md"]).toMatchObject({
       text: "Changed on disk after closing\n",
       dirty: false,
@@ -338,6 +507,30 @@ describe("reopenSessionSnapshot", () => {
       expect(tab.back).toEqual([]);
       expect(tab.forward).toEqual([]);
     }
+  });
+
+  it("keeps distinct visual ranges beyond the source length until the view mounts", async () => {
+    const snapshot = exampleSnapshot();
+    const content = "- a\n- b\n- cd";
+    const tabs = snapshot.groups.map((group) => group.tabs[0]!);
+    const ranges = [
+      { visualSelectionFrom: 13, visualSelectionTo: 15 },
+      { visualSelectionFrom: 14, visualSelectionTo: 14 },
+    ];
+    tabs.forEach((tab, index) => {
+      Object.assign(tab.view, ranges[index], { selectionFrom: 24, selectionTo: 24 });
+    });
+    const restored = await reopenSessionSnapshot(snapshot, {
+      openDocument: async (path) => editable(path, content),
+    });
+    const saved = buildSessionSnapshot(restored!.state, snapshot);
+    saved.groups.forEach((group, index) => {
+      expect(group.tabs[0]!.view).toMatchObject({
+        ...ranges[index],
+        selectionFrom: content.length,
+        selectionTo: content.length,
+      });
+    });
   });
 
   it("skips missing and blocked files and falls back to a surviving group", async () => {
@@ -438,4 +631,43 @@ describe("reopenSessionSnapshot", () => {
     ).toBeNull();
     expect(openDocument).not.toHaveBeenCalled();
   });
+});
+
+it("opens a bounded named layout as separate views without replacing an existing dirty document", async () => {
+  const snapshot = exampleSnapshot();
+  expect(writeLayouts([{ name: "对照", snapshot }])).toBe(true);
+  try {
+    expect(localStorage.getItem("notespace.layouts.v1")).not.toContain(
+      "PRIVATE_UNSAVED_BODY",
+    );
+    expect(moveLayouts("/fixtures/two.md", "/fixtures/moved.md")).toBe(true);
+    const copy = readLayouts()[0]!;
+    expect(copy.snapshot.groups[0]!.tabs[1]!.path).toBe("/fixtures/moved.md");
+    const restored = await reopenSessionSnapshot(copy.snapshot, {
+      openDocument: async (path) => editable(path),
+    });
+    const live = exampleState();
+    const path = "/fixtures/one.md";
+    live.sessions[path]!.dirty = true;
+    const result = appStateReducer(live, {
+      type: "session/add-layout",
+      state: restored!.state,
+      prefix: "add-",
+    });
+    expect(result.sessions[path]).toBe(live.sessions[path]);
+    expect(result.tabs["left-one"]).toBe(live.tabs["left-one"]);
+    expect(result.tabs["add-restored-tab-2-1"]!.current.view.visualScrollTop).toBe(240);
+    expect(result.editorGroups).toHaveLength(4);
+    expect(result.sessions["/fixtures/moved.md"]?.text).toBe("Fresh disk body\n");
+    expect(result.tabs["add-restored-tab-1-2"]?.preview).toBe(false);
+    expect(
+      appStateReducer(result, {
+        type: "session/add-layout",
+        state: restored!.state,
+        prefix: "add-",
+      }),
+    ).toBe(result);
+  } finally {
+    localStorage.removeItem("notespace.layouts.v1");
+  }
 });

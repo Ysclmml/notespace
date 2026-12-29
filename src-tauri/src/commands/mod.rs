@@ -1,3 +1,4 @@
+pub mod attachments;
 mod clipboard_image;
 pub mod document_templates;
 pub(crate) mod export_resources;
@@ -6,6 +7,8 @@ pub mod filesystem;
 pub mod html_export;
 pub mod lan_share;
 pub mod pdf_export;
+pub mod rename;
+pub mod unused_images;
 pub mod update_check;
 pub mod workspace_search;
 
@@ -15,7 +18,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const SCAN_BUFFER_BYTES: usize = 64 * 1024;
 const NORMAL_FILE_BYTES: u64 = 8 * 1024 * 1024;
@@ -142,6 +145,9 @@ pub enum WorkspaceNodeKind {
     Directory,
     Markdown,
     Text,
+    Image,
+    Office,
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -158,6 +164,7 @@ pub struct WorkspaceNode {
     pub path: String,
     pub relative_path: String,
     pub kind: WorkspaceNodeKind,
+    pub modified_ms: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<WorkspaceNode>,
 }
@@ -255,13 +262,22 @@ struct FileManagerCommand {
     args: Vec<OsString>,
 }
 
+// The system owns the picker controls. Keep the app-supplied title and
+// filters in the same locale as this process's native menu.
+static ENGLISH_DIALOGS: AtomicBool = AtomicBool::new(false);
+
+fn dialog_text(zh: &'static str, en: &'static str) -> &'static str {
+    if ENGLISH_DIALOGS.load(Ordering::Relaxed) {
+        en
+    } else {
+        zh
+    }
+}
+
 #[tauri::command]
 pub async fn pick_workspace() -> BackendResult<Option<WorkspaceSelection>> {
     let selected = rfd::AsyncFileDialog::new()
-        // rfd follows the platform locale for its built-in controls, but this small
-        // backend does not receive the React locale. Keep our custom title useful in
-        // both supported UI languages without expanding the command contract.
-        .set_title("选择工作区 / Open Workspace")
+        .set_title(dialog_text("选择工作区", "Open Workspace"))
         .pick_folder()
         .await;
 
@@ -296,6 +312,58 @@ pub async fn pick_image_directory(locale: Option<String>) -> BackendResult<Optio
 }
 
 #[tauri::command]
+pub async fn select_local_images(
+    dropped_names: Option<Vec<String>>,
+    locale: Option<String>,
+) -> BackendResult<Vec<String>> {
+    #[cfg(target_os = "macos")]
+    if let Some(names) = &dropped_names {
+        return clipboard_image::dragged_images(names);
+    }
+    let title = match (dropped_names.is_some(), locale.as_deref()) {
+        (true, Some("en-US")) => "Confirm dropped images",
+        (true, _) => "选择刚拖入的图片",
+        (_, Some("en-US")) => "Insert local images",
+        _ => "插入本地图片",
+    };
+    let Some(selected) = rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .add_filter(
+            dialog_text("图片", "Images"),
+            clipboard_image::PREVIEW_IMAGE_EXTENSIONS,
+        )
+        .pick_files()
+        .await
+    else {
+        return Ok(Vec::new());
+    };
+    let paths: Vec<_> = selected
+        .iter()
+        .map(|handle| handle.path().to_owned())
+        .collect();
+    clipboard_image::selected_images(&paths, dropped_names.as_deref())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn collect_local_images(
+    document_path: String,
+    directory_path: Option<String>,
+    sources: Vec<String>,
+    expected: Option<Vec<String>>,
+) -> BackendResult<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        clipboard_image::collect_images(
+            Path::new(&document_path),
+            directory_path.as_deref().map(Path::new),
+            &sources,
+            expected.as_deref(),
+        )
+    })
+    .await
+    .map_err(|_| BackendError::new("io", "image task stopped"))?
+}
+
+#[tauri::command]
 pub fn prepare_local_image(app: tauri::AppHandle, path: String) -> BackendResult<String> {
     use tauri::Manager;
 
@@ -309,8 +377,11 @@ pub fn prepare_local_image(app: tauri::AppHandle, path: String) -> BackendResult
 #[tauri::command]
 pub async fn pick_document() -> BackendResult<Option<DocumentSelection>> {
     let selected = rfd::AsyncFileDialog::new()
-        .set_title("打开文本或代码文件 / Open Text or Code File")
-        .add_filter("文本和代码 / Text & Code", SUPPORTED_TEXT_EXTENSIONS)
+        .set_title(dialog_text("打开文本或代码文件", "Open Text or Code File"))
+        .add_filter(
+            dialog_text("文本和代码", "Text & Code"),
+            SUPPORTED_TEXT_EXTENSIONS,
+        )
         .pick_file()
         .await;
 
@@ -336,11 +407,20 @@ pub async fn pick_document() -> BackendResult<Option<DocumentSelection>> {
 }
 
 #[tauri::command(rename_all = "camelCase")]
-pub fn list_workspace(
+pub async fn list_workspace(
     root_path: String,
     show_hidden: Option<bool>,
+    include_attachments: Option<bool>,
 ) -> BackendResult<Vec<WorkspaceNode>> {
-    list_workspace_path(Path::new(&root_path), show_hidden.unwrap_or(false))
+    tauri::async_runtime::spawn_blocking(move || {
+        list_workspace_path(
+            Path::new(&root_path),
+            show_hidden.unwrap_or(false),
+            include_attachments.unwrap_or(false),
+        )
+    })
+    .await
+    .map_err(|_| BackendError::new("io", "workspace listing stopped"))?
 }
 
 #[tauri::command]
@@ -415,14 +495,17 @@ pub async fn save_document_as(
     excluded_paths: Vec<String>,
 ) -> BackendResult<Option<SaveDocumentResult>> {
     let suggested_file_name = if suggested_file_name.trim().is_empty() {
-        "未命名.md".to_owned()
+        dialog_text("未命名.md", "Untitled.md").to_owned()
     } else {
         suggested_file_name
     };
     let selected = rfd::AsyncFileDialog::new()
-        .set_title("另存为 / Save As")
+        .set_title(dialog_text("另存为", "Save As"))
         .set_file_name(suggested_file_name)
-        .add_filter("文本和代码 / Text & Code", SUPPORTED_TEXT_EXTENSIONS)
+        .add_filter(
+            dialog_text("文本和代码", "Text & Code"),
+            SUPPORTED_TEXT_EXTENSIONS,
+        )
         .save_file()
         .await;
 
@@ -433,6 +516,10 @@ pub async fn save_document_as(
 
 #[tauri::command(rename_all = "camelCase")]
 pub fn set_native_menu_locale(app: tauri::AppHandle, locale: String) -> BackendResult<()> {
+    ENGLISH_DIALOGS.store(
+        locale.eq_ignore_ascii_case("en-US") || locale.eq_ignore_ascii_case("en"),
+        Ordering::Relaxed,
+    );
     crate::native_menu::replace_native_menu(&app, &locale)
         .map_err(|error| BackendError::new("nativeMenu", error.to_string()))
 }
@@ -564,7 +651,11 @@ pub async fn clipboard_has_image() -> BackendResult<bool> {
         .map_err(|error| BackendError::new("clipboardUnavailable", error.to_string()))?
 }
 
-fn list_workspace_path(root: &Path, show_hidden: bool) -> BackendResult<Vec<WorkspaceNode>> {
+fn list_workspace_path(
+    root: &Path,
+    show_hidden: bool,
+    include_attachments: bool,
+) -> BackendResult<Vec<WorkspaceNode>> {
     let root = root
         .canonicalize()
         .map_err(|error| BackendError::io("workspace could not be opened", error))?;
@@ -575,7 +666,7 @@ fn list_workspace_path(root: &Path, show_hidden: bool) -> BackendResult<Vec<Work
         ));
     }
 
-    collect_workspace_nodes(&root, &root, show_hidden)
+    collect_workspace_nodes(&root, &root, show_hidden, include_attachments)
         .map_err(|error| BackendError::io("workspace could not be listed", error))
 }
 
@@ -862,6 +953,7 @@ fn collect_workspace_nodes(
     root: &Path,
     directory: &Path,
     show_hidden: bool,
+    include_attachments: bool,
 ) -> io::Result<Vec<WorkspaceNode>> {
     let mut nodes = Vec::new();
 
@@ -877,6 +969,16 @@ fn collect_workspace_nodes(
         if !show_hidden && name.starts_with('.') {
             continue;
         }
+        let modified = || {
+            entry
+                .metadata()
+                .ok()?
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|elapsed| elapsed.as_millis() as u64)
+        };
         if file_type.is_dir() {
             if is_ignored_workspace_directory(&name) {
                 continue;
@@ -886,18 +988,25 @@ fn collect_workspace_nodes(
                 path: display_path(&path),
                 relative_path: relative_display_path(root, &path),
                 kind: WorkspaceNodeKind::Directory,
-                children: collect_workspace_nodes(root, &path, show_hidden)?,
+                modified_ms: modified(),
+                children: collect_workspace_nodes(root, &path, show_hidden, include_attachments)?,
             });
-        } else if file_type.is_file() && is_supported_text_path(&path) {
+        } else if file_type.is_file() {
+            let kind = if is_markdown_path(&path) {
+                WorkspaceNodeKind::Markdown
+            } else if is_supported_text_path(&path) {
+                WorkspaceNodeKind::Text
+            } else if include_attachments && !filesystem::is_save_temp(&name) {
+                attachments::attachment_kind(&path)
+            } else {
+                continue;
+            };
             nodes.push(WorkspaceNode {
                 name,
                 path: display_path(&path),
                 relative_path: relative_display_path(root, &path),
-                kind: if is_markdown_path(&path) {
-                    WorkspaceNodeKind::Markdown
-                } else {
-                    WorkspaceNodeKind::Text
-                },
+                modified_ms: modified(),
+                kind,
                 children: Vec::new(),
             });
         }
@@ -1506,7 +1615,7 @@ mod tests {
         fs::write(temp.path().join("guides").join("start.md"), "start")
             .expect("write nested markdown");
 
-        let nodes = list_workspace_path(temp.path(), false).expect("list workspace");
+        let nodes = list_workspace_path(temp.path(), false, false).expect("list workspace");
 
         assert_eq!(nodes.len(), 5);
         assert_eq!(nodes[0].kind, WorkspaceNodeKind::Directory);
@@ -1573,17 +1682,19 @@ mod tests {
         }
 
         let default_nodes =
-            list_workspace(display_path(temp.path()), None).expect("list legacy request");
+            tauri::async_runtime::block_on(list_workspace(display_path(temp.path()), None, None))
+                .expect("list legacy request");
         assert_eq!(
             paths(&default_nodes),
             vec!["visible", "visible/guide.md", "readme.md"]
         );
         assert_eq!(
-            paths(&list_workspace_path(temp.path(), false).expect("explicit hidden off")),
+            paths(&list_workspace_path(temp.path(), false, false).expect("explicit hidden off")),
             paths(&default_nodes)
         );
 
-        let shown = paths(&list_workspace_path(temp.path(), true).expect("show hidden entries"));
+        let shown =
+            paths(&list_workspace_path(temp.path(), true, false).expect("show hidden entries"));
         for path in [
             ".env",
             ".config.json",
@@ -1602,7 +1713,7 @@ mod tests {
         assert!(!shown.contains(&".unknown".to_owned()));
         assert!(!shown.contains(&".binary.bin".to_owned()));
         assert_eq!(
-            paths(&list_workspace_path(temp.path(), false).expect("hide entries again")),
+            paths(&list_workspace_path(temp.path(), false, false).expect("hide entries again")),
             paths(&default_nodes)
         );
     }
@@ -1621,7 +1732,7 @@ mod tests {
         )
         .expect("create file symlink");
 
-        let nodes = list_workspace_path(temp.path(), true).expect("list without symlinks");
+        let nodes = list_workspace_path(temp.path(), true, false).expect("list without symlinks");
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "real");
         assert_eq!(nodes[0].children[0].name, "note.md");
@@ -1786,7 +1897,7 @@ mod tests {
         let nested = workspace.path().join("笔记 目录").join("子目录");
         assert!(nested.is_dir());
         assert_eq!(fs::read_dir(nested).expect("read empty folder").count(), 0);
-        let nodes = list_workspace_path(workspace.path(), false).expect("refresh tree");
+        let nodes = list_workspace_path(workspace.path(), false, false).expect("refresh tree");
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "笔记 目录");
         assert_eq!(nodes[0].kind, WorkspaceNodeKind::Directory);

@@ -1,4 +1,5 @@
 use super::{display_path, BackendError, BackendResult, SavedClipboardImage, UNIQUE_COUNTER};
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -6,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_IMAGE_PIXELS: usize = 32_000_000;
-const PREVIEW_IMAGE_EXTENSIONS: &[&str] = &[
+pub(super) const PREVIEW_IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "svg", "ico",
 ];
 
@@ -58,6 +59,60 @@ pub(super) fn normalize_local_image(path: &Path) -> BackendResult<PathBuf> {
     Ok(path)
 }
 
+pub(super) fn selected_images(
+    paths: &[PathBuf],
+    names: Option<&[String]>,
+) -> BackendResult<Vec<String>> {
+    if !(1..=32).contains(&paths.len())
+        || names.is_some_and(|expected| {
+            expected.len() != paths.len()
+                || paths.iter().zip(expected).any(|(path, name)| {
+                    path.file_name().and_then(|value| value.to_str()) != Some(name)
+                })
+        })
+    {
+        return Err(BackendError::new(
+            "invalidImageSelection",
+            "select up to 32 local images",
+        ));
+    }
+    paths
+        .iter()
+        .map(|path| {
+            let path = normalize_local_image(path)?;
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| BackendError::new("invalidPath", "image path must be UTF-8"))
+        })
+        .collect()
+}
+
+// WKWebView exposes only File names. Read the drag board, never the general
+// clipboard, and accept only the exact sequence identified by the drop.
+#[cfg(target_os = "macos")]
+pub(super) fn dragged_images(names: &[String]) -> BackendResult<Vec<String>> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardNameDrag, NSPasteboardTypeFileURL};
+    let invalid = || BackendError::new("invalidImageSelection", "drop local files from Finder");
+    let board = NSPasteboard::pasteboardWithName(unsafe { NSPasteboardNameDrag });
+    let items = board.pasteboardItems().ok_or_else(invalid)?;
+    if items.len() != names.len() || !(1..=32).contains(&names.len()) {
+        return Err(invalid());
+    }
+    let mut paths = Vec::with_capacity(names.len());
+    for index in 0..items.len() {
+        let item = items.objectAtIndex(index);
+        let url = item
+            .stringForType(unsafe { NSPasteboardTypeFileURL })
+            .ok_or_else(invalid)?;
+        let path = tauri::Url::parse(&url.to_string())
+            .ok()
+            .and_then(|url| url.to_file_path().ok())
+            .ok_or_else(invalid)?;
+        paths.push(path);
+    }
+    selected_images(&paths, Some(names))
+}
+
 pub(super) fn save_system_clipboard_image(
     document_path: &Path,
     directory_path: Option<&Path>,
@@ -78,6 +133,60 @@ fn image_presence(image: BackendResult<RgbaImage>) -> BackendResult<bool> {
         Err(error) if error.code == "clipboardNoImage" => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+// Preview and commit use the same deterministic conflict resolution. A stale
+// preview cannot cause a write to a new path or overwrite an existing file.
+pub(super) fn collect_images(
+    document: &Path,
+    directory: Option<&Path>,
+    sources: &[String],
+    expected: Option<&[String]>,
+) -> BackendResult<Vec<String>> {
+    let (base, dest) = image_directories(document, directory)?;
+    let mut copies = Vec::new();
+    let mut uris = Vec::new();
+    let mut used = std::collections::HashSet::new();
+    let paths = sources.iter().map(PathBuf::from).collect::<Vec<_>>();
+    for path in selected_images(&paths, None)? {
+        let src = PathBuf::from(path);
+        let name = src.file_stem().and_then(OsStr::to_str).unwrap_or("image");
+        let ext = src.extension().and_then(OsStr::to_str).unwrap_or_default();
+        let target = (0..1000)
+            .map(|i| {
+                if i == 0 {
+                    dest.join(format!("{name}.{ext}"))
+                } else {
+                    dest.join(format!("{name}-{i}.{ext}"))
+                }
+            })
+            .find(|p| (p == &src || !p.exists()) && used.insert(display_path(p).to_lowercase()))
+            .ok_or_else(|| BackendError::new("invalidImageSelection", "no free image name"))?;
+        uris.push(image_markdown_uri(&base, &target)?);
+        if target != src {
+            copies.push((src, target));
+        }
+    }
+    let Some(preview) = expected else {
+        return Ok(uris);
+    };
+    if preview != uris {
+        return Err(BackendError::new("imageConflict", "preview changed"));
+    }
+    for (src, target) in copies {
+        let mut input = fs::File::open(src).map_err(|e| BackendError::io("open image", e))?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|e| BackendError::io("create image", e))?;
+        if let Err(e) = io::copy(&mut input, &mut output).and_then(|_| output.sync_all()) {
+            drop(output);
+            let _ = fs::remove_file(&target);
+            return Err(BackendError::io("copy image", e));
+        }
+    }
+    Ok(uris)
 }
 
 fn image_directories(
@@ -166,11 +275,20 @@ fn image_with_fallback(
     }
 }
 
+// Presence checks and paste requests run on separate blocking workers. Keep
+// AppKit's type lookup and data extraction together, including pool teardown.
+#[cfg(target_os = "macos")]
+fn pasteboard_access() -> std::sync::MutexGuard<'static, ()> {
+    static ACCESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ACCESS.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
 #[cfg(target_os = "macos")]
 fn read_macos_image() -> BackendResult<RgbaImage> {
     use objc2::{msg_send, rc::autoreleasepool, rc::Retained, ClassType};
     use objc2_app_kit::NSPasteboard;
 
+    let _access = pasteboard_access();
     autoreleasepool(|_| {
         // Unlike the non-null binding, this also handles clipboard services
         // being unavailable (for example an app launched without a GUI session).
@@ -456,6 +574,31 @@ mod tests {
     use super::*;
     use crate::commands::tests::TestDirectory;
 
+    #[test]
+    fn preview_copy_and_recheck_collisions() {
+        let temp = TestDirectory::new("collect");
+        let root = temp.path();
+        let doc = root.join("sample.md");
+        let folder = root.join("pic");
+        fs::create_dir(&folder).unwrap();
+        fs::write(&doc, "untouched").unwrap();
+        let image = root.join("chart 1.png");
+        fs::write(&image, b"copy").unwrap();
+        let sources = [display_path(&image)];
+        let preview = collect_images(&doc, Some(&folder), &sources, None).unwrap();
+        assert_eq!(preview, ["./pic/chart%201.png"]);
+        let dest = folder.join("chart 1.png");
+        assert!(!dest.exists());
+        fs::write(&dest, b"old").unwrap();
+        assert!(collect_images(&doc, Some(&folder), &sources, Some(&preview)).is_err());
+        let next = collect_images(&doc, Some(&folder), &sources, None).unwrap();
+        collect_images(&doc, Some(&folder), &sources, Some(&next)).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"old");
+        assert_eq!(fs::read(folder.join("chart 1-1.png")).unwrap(), b"copy");
+        assert_eq!(fs::read(&image).unwrap(), b"copy");
+        assert_eq!(fs::read(&doc).unwrap(), b"untouched");
+    }
+
     fn sample_image() -> RgbaImage {
         RgbaImage {
             width: 2,
@@ -596,6 +739,7 @@ mod tests {
         use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG};
         use objc2_foundation::NSData;
 
+        let _access = pasteboard_access();
         autoreleasepool(|_| {
             // This is a private temporary pasteboard, never generalPasteboard.
             let pasteboard = NSPasteboard::pasteboardWithUniqueName();
@@ -625,6 +769,7 @@ mod tests {
         };
         use objc2_foundation::NSData;
 
+        let _access = pasteboard_access();
         autoreleasepool(|_| {
             for color in [png::ColorType::Rgb, png::ColorType::Rgba] {
                 let expected = if color == png::ColorType::Rgba {
@@ -674,6 +819,7 @@ mod tests {
         };
         use objc2_foundation::NSData;
 
+        let _access = pasteboard_access();
         autoreleasepool(|_| {
             let image = sample_image();
             let png = NSData::with_bytes(&png_bytes(png::ColorType::Rgba, &image.bytes));
@@ -793,6 +939,24 @@ mod tests {
         );
         assert!(!missing.exists());
         assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn local_images_preserve_drop_order_and_fail_as_a_batch() {
+        let temp = TestDirectory::new("local-image-batch");
+        let names = vec![String::from("图 2.png"), String::from("1.png")];
+        let paths: Vec<_> = names.iter().map(|name| temp.path().join(name)).collect();
+        for path in &paths {
+            fs::write(path, png_bytes(png::ColorType::Rgba, &sample_image().bytes)).unwrap();
+        }
+        let selected = selected_images(&paths, Some(&names)).unwrap();
+        assert!(selected[0].ends_with(&names[0]));
+        assert!(selected[1].ends_with(&names[1]));
+        assert!(selected_images(&paths, Some(&[names[1].clone(), names[0].clone()])).is_err());
+        assert!(selected_images(&paths, Some(&names[..1])).is_err());
+        assert!(selected_images(&vec![paths[0].clone(); 33], None).is_err());
+        fs::remove_file(&paths[1]).unwrap();
+        assert!(selected_images(&paths, None).is_err());
     }
 
     #[test]

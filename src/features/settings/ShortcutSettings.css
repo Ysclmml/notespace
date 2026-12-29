@@ -4,8 +4,8 @@
   min-width: 0;
 }
 
-.shortcut-settings__description,
 .shortcut-settings__guidance {
+  grid-column: 1 / -1;
   margin: 0;
   color: var(--ink-500);
   font-size: 12px;
@@ -55,7 +55,7 @@
 
 .shortcut-settings__action small {
   color: var(--ink-500);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .shortcut-settings button {
@@ -76,19 +76,18 @@
 }
 
 .shortcut-settings button:disabled {
-  opacity: 0.45;
+  opacity: 0.6;
   cursor: default;
 }
 
-.shortcut-settings button:focus-visible,
-.shortcut-settings input:focus-visible {
+.shortcut-settings button:focus-visible {
   outline: 2px solid var(--accent-600);
   outline-offset: 2px;
 }
 
 .shortcut-settings__binding[aria-pressed="true"] {
   color: var(--accent-700);
-  background: #eef2ff;
+  background: var(--accent-100);
   border-color: var(--accent-600);
 }
 
@@ -107,7 +106,7 @@
 .shortcut-settings__error {
   grid-column: 1 / -1;
   margin: 0;
-  color: #a04125;
+  color: var(--danger-600);
   font-size: 12px;
   line-height: 1.5;
 }

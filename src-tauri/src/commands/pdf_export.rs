@@ -15,7 +15,7 @@ pub async fn export_pdf(
     {
         let mut excluded_paths = excluded_paths;
         let selected = rfd::AsyncFileDialog::new()
-            .set_title("导出 PDF / Export PDF")
+            .set_title(super::dialog_text("导出 PDF", "Export PDF"))
             .set_file_name(suggested_pdf_name(&suggested_file_name))
             .add_filter("PDF", &["pdf"])
             .save_file()

@@ -24,9 +24,10 @@ export function loadAppSettings(
 
   try {
     const serialized = storage.getItem(APP_SETTINGS_STORAGE_KEY);
-    return serialized
-      ? normalizeAppSettings(JSON.parse(serialized))
-      : normalizeAppSettings({});
+    const stored = serialized ? JSON.parse(serialized) : null;
+    // Earlier versions persisted the default even if the slider was never touched.
+    if (stored?.contentWidth === 920 && !stored.widthExplicit) delete stored.contentWidth;
+    return normalizeAppSettings(stored);
   } catch {
     return normalizeAppSettings({});
   }
@@ -39,7 +40,12 @@ export function saveAppSettings(
   if (!storage) return false;
 
   try {
-    storage.setItem(APP_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    storage.setItem(
+      APP_SETTINGS_STORAGE_KEY,
+      JSON.stringify(
+        settings.contentWidth === 920 ? { ...settings, widthExplicit: true } : settings,
+      ),
+    );
     return true;
   } catch {
     return false;

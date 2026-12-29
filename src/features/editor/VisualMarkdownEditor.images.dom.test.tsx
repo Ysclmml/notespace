@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { VisualMarkdownEditor } from "./VisualMarkdownEditor";
 import * as imageSources from "./imageSource";
+import { VisualDocumentCache } from "./visualDocumentCache";
 import {
   installCodeMirrorDomMeasurementStubs,
   installImmediateIntersectionObserverStub,
@@ -45,7 +46,291 @@ function imagePosition(view: EditorView, source: string): number {
   return result;
 }
 
+it("formats only link rows and numbered captions and follows edits and Undo", async () => {
+  const find = captureView();
+  const change = vi.fn();
+  const { container } = render(
+    <VisualMarkdownEditor
+      documentId="/fixture/guide.md"
+      autofocus={false}
+      onChange={change}
+      value={[
+        "# 技术说明",
+        "[概览](./a.md) / [索引](./b.md)",
+        "![图](./plot.png)",
+        "图 1　工位采样曲线",
+        "![图](./other.png)",
+        "设备完成采样后上报。",
+        "# 校验",
+        "见 [概览](./a.md) 和 [索引](./b.md)。",
+        "段中图片 ![图](./inline.png)",
+        "图 2　不属于段中图片",
+      ].join("\n\n")}
+    />,
+  );
+  const view = await find(container);
+  const { doc } = view.state;
+  const expectLayout = () => {
+    expect(container.querySelectorAll(".prose-links")).toHaveLength(1);
+    expect(container.querySelectorAll(".prose-figure")).toHaveLength(1);
+    expect(container.querySelectorAll(".prose-caption")).toHaveLength(1);
+    expect(container.querySelector(".prose-caption")).toHaveTextContent("工位采样曲线");
+  };
+  expectLayout();
+  expect(change).not.toHaveBeenCalled();
+  const start = doc.child(0).nodeSize + 1;
+  const caption = imagePosition(view, "./plot.png") + 3;
+  act(() =>
+    view.dispatch(
+      view.state.tr
+        .removeMark(start, start + 2, view.state.schema.marks.link!)
+        .insertText("参见", caption),
+    ),
+  );
+  expect(container.querySelector(".prose-links, .prose-caption, .prose-figure")).toBeNull();
+  act(() => {
+    expect(undo(view.state, view.dispatch)).toBe(true);
+  });
+  expectLayout();
+  expect(view.state.doc.eq(doc)).toBe(true);
+  act(() =>
+    view.dispatch(
+      view.state.tr.removeMark(start, start + 2, view.state.schema.marks.link!),
+    ),
+  );
+  expect(container.querySelector(".prose-links")).toBeNull();
+  expect(container.querySelector(".prose-caption")).toBeTruthy();
+});
+
 describe("unavailable visual images", () => {
+  it("bounds dense local figures without changing inline images, selection or history", async () => {
+    const find = captureView();
+    const change = vi.fn();
+    const open = vi.fn();
+    const callbacks = new Map<Element, (visible: boolean) => void>();
+    const Observer = window.IntersectionObserver;
+    class Controlled extends Observer {
+      constructor(private receive: IntersectionObserverCallback) {
+        super(receive);
+      }
+      override observe(element: Element) {
+        callbacks.set(element, (visible) =>
+          this.receive(
+            [{ target: element, isIntersecting: visible } as IntersectionObserverEntry],
+            this,
+          ),
+        );
+      }
+      override unobserve(element: Element) {
+        callbacks.delete(element);
+      }
+      override disconnect() {
+        callbacks.clear();
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", Controlled);
+    try {
+      const resolve = imageSources.resolveMarkdownImageSource;
+      vi.spyOn(imageSources, "resolveMarkdownImageSource").mockImplementation(
+        (path, src) =>
+          src === "./图-26.png" ? "asset://localhost/26.png" : resolve(path, src),
+      );
+      let grant!: (value: string) => void;
+      const prepare = vi
+        .spyOn(imageSources, "prepareMarkdownImageSource")
+        .mockReturnValueOnce(
+          new Promise<string>((done) => {
+            grant = done;
+          }),
+        )
+        .mockResolvedValue("asset://localhost/new.png");
+      const files = Array.from({ length: 70 }, (_, i) => `![图 ${i}](./图-${i}.png)`);
+      const { container, unmount } = render(
+        <VisualMarkdownEditor
+          documentId="/fixture/album.md"
+          autofocus={false}
+          onOpenVisual={open}
+          onChange={change}
+          value={
+            files.join("\n\n") +
+            "\n\n正文 ![行内](icon.png) 正文\n\n![外部](https://example.org/image.png)"
+          }
+        />,
+      );
+      const view = await find(container);
+      const scroller = container.querySelector<HTMLElement>(".visual-markdown-editor")!;
+      const figures = container.querySelectorAll(".visual-markdown-image--illustration");
+      expect(figures).toHaveLength(70);
+      const slot = figures[25]!;
+      const image = slot.querySelector("img")!;
+      expect(scroller.querySelectorAll("img[data-visual-image-source][src]")).toHaveLength(
+        2,
+      );
+      const { doc, selection } = view.state;
+      const notify = callbacks.get(slot)!;
+      const top = scroller.scrollTop;
+      const delayed = figures[26]!;
+      expect(prepare).not.toHaveBeenCalled();
+      callbacks.get(delayed)!(true);
+      callbacks.get(delayed)!(false);
+      grant("asset://localhost/stale.png");
+      await Promise.resolve();
+      expect(delayed.querySelector("img")).not.toHaveAttribute("src");
+      callbacks.get(delayed)!(true);
+      await waitFor(() =>
+        expect(delayed.querySelector("img")).toHaveAttribute(
+          "src",
+          "asset://localhost/new.png",
+        ),
+      );
+      notify(true);
+      expect(image.getAttribute("src")).toBe("/fixture/图-25.png");
+      const stale = image.onerror;
+      notify(false);
+      expect(image.hasAttribute("src")).toBe(false);
+      notify(true);
+      stale?.call(image, new Event("error"));
+      expect(image.hidden).toBe(false);
+      fireEvent.click(image);
+      expect(open).toHaveBeenCalledWith(
+        expect.objectContaining({
+          reference: "./图-25.png",
+          gallery: expect.objectContaining({ index: 25 }),
+        }),
+      );
+      fireEvent.error(image);
+      expect(screen.getByRole("button", { name: "删除引用" })).toBeVisible();
+      notify(false);
+      notify(true);
+      expect(screen.getByRole("button", { name: "删除引用" })).toBeVisible();
+      expect(view.state.doc).toBe(doc);
+      expect(view.state.selection.eq(selection)).toBe(true);
+      expect(scroller.scrollTop).toBe(top);
+      expect(undo(view.state, view.dispatch)).toBe(false);
+      expect(change).not.toHaveBeenCalled();
+      unmount();
+      notify(true);
+      expect(callbacks.size).toBe(0);
+      expect(image.hasAttribute("src")).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("never requests the old relative URL from the new folder during a move", async () => {
+    const findView = captureView();
+    const resolve = vi.spyOn(imageSources, "resolveMarkdownImageSource");
+    const onChange = vi.fn();
+    const editor = (path: string, src: string, imageBase?: string) => (
+      <VisualMarkdownEditor
+        autofocus={false}
+        documentId={path}
+        imageBase={imageBase}
+        instanceId="tab"
+        editorKey={1}
+        onChange={onChange}
+        value={`![Chart](${src})`}
+      />
+    );
+    const { container, rerender } = render(editor("/old/a.md", "chart.png"));
+    const view = await findView(container);
+    rerender(editor("/a.md", "chart.png", "/old/a.md"));
+    rerender(editor("/a.md", "old/chart.png"));
+    expect(resolve).not.toHaveBeenCalledWith("/a.md", "chart.png");
+    expect(resolve).toHaveBeenCalledWith("/a.md", "old/chart.png");
+    expect(container.querySelector("img")).toHaveAttribute("src", "/old/chart.png");
+    expect(await findView(container)).toBe(view);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("restores images with and without titles after navigating away and back", async () => {
+    const cache = new VisualDocumentCache();
+    const remember = vi.spyOn(cache, "remember");
+    const onChange = vi.fn();
+    const note = (
+      <VisualMarkdownEditor
+        autofocus={false}
+        documentId="/new/b.md"
+        visualDocumentCache={cache}
+        onChange={onChange}
+        value={'![](img/a.png)\n\n![Chart](b.png "Title")\n'}
+      />
+    );
+    const first = render(note);
+    await waitFor(() => expect(remember).toHaveBeenCalled());
+    first.unmount();
+    const second = render(note);
+    await waitFor(() =>
+      expect(
+        second.container.querySelectorAll<HTMLImageElement>(
+          "img[data-visual-image-source]",
+        ),
+      ).toHaveLength(2),
+    );
+    expect(
+      second.container.querySelectorAll<HTMLImageElement>(
+        "img[data-visual-image-source]",
+      )[1]?.title,
+    ).toBe("Title");
+    expect(onChange).not.toHaveBeenCalled();
+    second.unmount();
+  });
+
+  it("rebinds renamed relative assets without edits or late results from the old base", async () => {
+    const findView = captureView();
+    let rejectOld!: (error: Error) => void;
+    const pending = new Promise<string>((_, reject) => {
+      rejectOld = reject;
+    });
+    vi.spyOn(imageSources, "resolveMarkdownImageSource").mockImplementation(
+      (path, source) =>
+        "asset://localhost" + path.slice(0, path.lastIndexOf("/") + 1) + source,
+    );
+    const prepare = vi
+      .spyOn(imageSources, "prepareMarkdownImageSource")
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue("asset://localhost/new/chart.png");
+    const onChange = vi.fn();
+    const editor = (path: string) => (
+      <VisualMarkdownEditor
+        autofocus={false}
+        documentId={path}
+        instanceId="tab"
+        editorKey={1}
+        onChange={onChange}
+        value="![Chart](chart.png)"
+      />
+    );
+    const { container, rerender, unmount } = render(editor("/old/a.md"));
+    const view = await findView(container);
+    const image = container.querySelector("img")!;
+    rerender(editor("/old/b.md"));
+    expect(container.querySelector("img")).toBe(image);
+    expect(image.dataset.visualImageDocument).toBe("/old/b.md");
+    expect(prepare).toHaveBeenCalledTimes(1);
+    Object.defineProperties(image, {
+      naturalWidth: { value: 640 },
+      naturalHeight: { value: 320 },
+    });
+    rerender(editor("/new/b.md"));
+    await act(async () => {
+      rejectOld(new Error("old file moved"));
+    });
+    const fresh = container.querySelector("img")!;
+    expect(fresh).not.toBe(image);
+    expect(fresh).toHaveAttribute("width", "640");
+    expect(fresh).toHaveAttribute("height", "320");
+    fireEvent.load(fresh);
+    expect(fresh).not.toHaveAttribute("width");
+    expect(fresh).not.toHaveAttribute("height");
+    expect(fresh.dataset.visualImageDocument).toBe("/new/b.md");
+    expect(fresh.getAttribute("src")).toBe("asset://localhost/new/chart.png");
+    expect(prepare).toHaveBeenLastCalledWith("/new/b.md", "chart.png");
+    expect(await findView(container)).toBe(view);
+    expect(onChange).not.toHaveBeenCalled();
+    unmount();
+  });
+
   it.each([
     ["zh-CN", "图片不存在或无法加载", "编辑引用…", "删除引用"],
     ["en-US", "Image missing or unavailable", "Edit reference…", "Remove reference"],
@@ -244,8 +529,11 @@ describe("unavailable visual images", () => {
       expect(node).toBeTruthy();
       return node!;
     });
+    expect(container.querySelector(".visual-markdown-image__placeholder")).toBeNull();
+    fireEvent.error(image);
+    expect(screen.getByRole("button", { name: "删除引用" })).toBeVisible();
     fireEvent.load(image);
-    expect(screen.queryByRole("button", { name: "删除引用" })).toBeNull();
+    expect(container.querySelector(".visual-markdown-image__placeholder")).toBeNull();
     expect(image).toBeVisible();
     fireEvent.click(image);
     expect(onOpenVisual).toHaveBeenCalledWith(

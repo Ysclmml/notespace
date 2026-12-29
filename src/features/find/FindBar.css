@@ -1,15 +1,17 @@
 .page-find-anchor {
-  position: relative;
-  z-index: 95;
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  container-type: inline-size;
+  pointer-events: none;
   display: flex;
-  box-sizing: border-box;
-  min-width: 0;
-  min-height: 61px;
-  padding: 8px 12px;
-  flex: 0 0 auto;
   justify-content: flex-end;
-  border-bottom: 1px solid #e4e7ec;
-  background: var(--paper-0, #fff);
+  align-items: flex-start;
+  padding: 10px 14px;
+  box-sizing: border-box;
+}
+.page-find-anchor[data-edge="bottom"] {
+  align-items: flex-end;
 }
 
 .page-find {
@@ -17,16 +19,18 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  width: min(470px, 100%);
+  width: min(460px, 100%);
+  max-height: 100%;
   min-width: 0;
-  padding: 7px;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid #ccd4e2;
-  border-radius: 9px;
-  color: #334155;
-  background: #fff;
-  box-shadow: 0 5px 20px #24365324;
+  padding: 6px;
+  gap: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-200);
+  border-radius: var(--radius-lg);
+  color: var(--ink-700);
+  background: var(--menu-surface);
+  box-shadow: var(--menu-shadow);
   font: 13px/1.4 var(--font-ui);
   pointer-events: auto;
 }
@@ -49,60 +53,182 @@
 .page-find__error {
   width: 100%;
   margin: 2px 0 0;
-  color: #a33228;
+  color: var(--danger-600);
   font-size: 12px;
 }
 
-.page-find input {
+.page-find [data-replace-input] {
+  box-sizing: border-box;
   width: 0;
   min-width: 40px;
-  height: 29px;
+  height: 34px;
   padding: 3px 7px;
   flex: 1 1 100px;
-  border: 1px solid #ced8e7;
-  border-radius: 5px;
-  outline-color: #4268cf;
-  color: #27334a;
-  background: #fff;
+  border: 1px solid var(--line-300);
+  border-radius: var(--radius-md);
+  outline-color: var(--accent-600);
+  color: var(--ink-900);
+  background: var(--paper-0);
   font: inherit;
 }
 
 .page-find__count {
-  padding: 0 4px;
-  color: #64748b;
-  font-size: 11px;
+  flex: 0 0 11ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-500);
+  font-size: 12px;
   white-space: nowrap;
 }
 
+.page-find button[aria-pressed="true"] {
+  color: var(--surface-selected-ink);
+  background: var(--surface-selected);
+}
+.page-find button[aria-pressed] {
+  font: 600 12px var(--font-ui);
+}
+.page-find__row:first-child button[aria-pressed] + button[aria-pressed] {
+  text-decoration: underline;
+}
 .page-find button {
+  display: inline-grid;
+  place-items: center;
   width: 27px;
-  height: 29px;
+  height: 27px;
   padding: 0;
   flex: 0 0 27px;
   border: 0;
   border-radius: 5px;
-  color: #334155;
+  color: var(--ink-700);
   background: transparent;
   font: 18px/1 var(--font-ui);
   cursor: pointer;
 }
 
 .page-find button:hover:not(:disabled) {
-  background: #e6edfb;
+  background: var(--accent-100);
 }
 
 .page-find button:disabled {
-  opacity: 0.35;
+  opacity: 0.55;
   cursor: default;
 }
 
-.page-find-match {
-  border-radius: 2px;
-  background: #ffec99;
-  box-shadow: 0 0 0 1px #dfb94066;
+.page-find__previous {
+  transform: rotate(-90deg);
+}
+.page-find__next,
+.page-find button[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.page-find .search-field button {
+  width: 24px;
+  height: 24px;
+  flex-basis: 24px;
+  font-size: 11px;
+}
+.page-find__row + .page-find__row {
+  padding-inline: 2px;
+  box-sizing: border-box;
+}
+@container (max-width: 396px) {
+  .page-find__row {
+    flex-wrap: wrap;
+  }
+  .page-find .search-field {
+    flex-basis: calc(100% - 32px);
+  }
+  .page-find__count {
+    margin-right: auto;
+  }
+  .page-find__row:first-child > button:nth-last-child(3) {
+    margin-left: auto;
+  }
+  .page-find [data-replace-input] {
+    flex-basis: 100%;
+  }
 }
 
-.page-find-match--current {
-  background: #ffd36e;
-  box-shadow: 0 0 0 1px #bc7b0e;
+:is(.ProseMirror, .cm-content) .page-find-match {
+  border-radius: 3px;
+  color: var(--match-ink);
+  background: var(--match);
+}
+
+:is(.ProseMirror, .cm-content) .page-find-match--current {
+  background: var(--match-current);
+  color: var(--match-current-ink);
+  box-shadow: 0 0 0 1px var(--match-current);
+}
+
+/* CodeMirror nests syntax spans inside a hit, including in embedded code blocks. */
+.cm-content .page-find-match span {
+  color: inherit;
+  background-color: transparent;
+}
+
+@media (forced-colors: active) {
+  .page-find-match {
+    outline: 1px dotted;
+  }
+  .page-find-match--current {
+    outline: 2px solid;
+  }
+}
+
+.page-find__filters {
+  flex-wrap: wrap;
+}
+.page-find__filters .page-find__error {
+  flex: 1 1 150px;
+  width: auto;
+  margin: 0;
+  padding-inline-start: 7px;
+}
+.page-find__filters .page-find__error + button {
+  color: var(--surface-selected-ink);
+}
+.page-find__filters button {
+  flex: 0 0 auto;
+  width: auto;
+  font: 12px var(--font-ui);
+  padding-inline: 7px;
+}
+.page-find__filters button:last-child {
+  margin-inline-start: auto;
+}
+.page-find__filters button:last-child:lang(en) {
+  min-width: 100px;
+}
+.page-find__preview {
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--paper-2);
+  max-height: min(155px, 22vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.page-find__preview > div {
+  padding-block: 4px;
+}
+.page-find__preview > div + div {
+  border-top: 1px solid var(--line-200);
+}
+.page-find__preview strong {
+  color: var(--ink-600);
+  font-weight: 500;
+}
+.page-find__preview del {
+  color: var(--danger-600);
+}
+.page-find__preview ins {
+  color: var(--surface-selected-ink);
+  background: var(--surface-selected);
+  font-weight: 600;
+  margin-inline: 3px;
 }

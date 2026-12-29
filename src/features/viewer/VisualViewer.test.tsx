@@ -28,6 +28,38 @@ beforeEach(() => {
 });
 
 describe("VisualViewer", () => {
+  it("navigates local references on demand and does not refocus the document between images", () => {
+    const trigger = document.createElement("button");
+    document.body.append(trigger);
+    trigger.focus();
+    const restore = vi.spyOn(trigger, "focus");
+    const items = ["a", "b", "c"].map((title) => ({
+      kind: "image" as const,
+      title,
+      source: "/" + title + ".png",
+    }));
+    const { unmount } = render(
+      <AppSettingsProvider storage={null}>
+        <VisualViewer
+          onClose={vi.fn()}
+          visual={{ ...items[1]!, gallery: { index: 1, items } }}
+        />
+      </AppSettingsProvider>,
+    );
+    expect(screen.getByRole("img")).toHaveAttribute("src", "/b.png");
+    fireEvent.keyDown(window, { key: "ArrowRight", isComposing: true });
+    expect(screen.getByText("2 / 3")).toBeVisible();
+    fireEvent.click(screen.getByLabelText("下一张"));
+    expect(screen.getByRole("img")).toHaveAttribute("src", "/c.png");
+    expect(screen.getByLabelText("下一张")).toBeDisabled();
+    fireEvent.error(screen.getByRole("img"));
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByRole("img")).toHaveAttribute("src", "/b.png");
+    expect(restore).not.toHaveBeenCalled();
+    unmount();
+    expect(restore).toHaveBeenCalledWith({ preventScroll: true });
+    trigger.remove();
+  });
   it("keeps Tab navigation out of the covered document and returns focus without scrolling", () => {
     const trigger = document.createElement("button");
     trigger.textContent = "Open diagram";
@@ -122,7 +154,7 @@ describe("VisualViewer", () => {
       });
       fireEvent.load(image);
       expect(content.style.width).toBe("756px");
-      fireEvent.click(screen.getByRole("button", { name: "100%" }));
+      fireEvent.click(screen.getByRole("button", { name: "原尺寸" }));
       fireEvent.click(screen.getByRole("button", { name: /^放大$/u }));
       expect(content.style.width).toBe("472px");
       const zoomed = content.style.cssText;
@@ -136,7 +168,9 @@ describe("VisualViewer", () => {
       expect(content.style.cssText).toBe(zoomed);
       expect(screen.getByText("118%")).toBeVisible();
       expect(screen.getByRole("img")).toBe(image);
-      expect(container.querySelector("svg, object, iframe, canvas")).toBeNull();
+      expect(
+        container.querySelector(".visual-viewer__stage svg, object, iframe, canvas"),
+      ).toBeNull();
       expect(image).toHaveAttribute("src", "/fixtures/original.svg");
 
       fireEvent.click(screen.getByRole("button", { name: "适合窗口" }));
@@ -178,7 +212,7 @@ describe("VisualViewer", () => {
       naturalHeight: { value: 200 },
     });
     fireEvent.load(image);
-    fireEvent.click(screen.getByRole("button", { name: "100%" }));
+    fireEvent.click(screen.getByRole("button", { name: "原尺寸" }));
     const events = [0, 1].map(
       () =>
         new WheelEvent("wheel", {
@@ -225,20 +259,27 @@ describe("VisualViewer", () => {
     });
     await waitFor(() => expect(screen.getByText("responsive diagram")).toBeVisible());
     const content = container.querySelector<HTMLElement>(".visual-viewer__content")!;
-    const svg = container.querySelector("svg")!;
+    const svg = container.querySelector(".visual-viewer__stage svg")!;
     expect(content.style.width).toBe("756px");
     expect(content.style.height).toBe("378px");
     expect(screen.getByText("63%")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "100%" }));
+    fireEvent.click(screen.getByRole("button", { name: "原尺寸" }));
     fireEvent.click(screen.getByRole("button", { name: /^放大$/u }));
     expect(content.style.width).toBe("1416px");
     expect(content.style.height).toBe("708px");
     expect(content.style.transform).not.toContain("scale");
     expect(getComputedStyle(content).willChange).not.toContain("transform");
+    const origin = content.style.transform;
+    const arrow = new KeyboardEvent("keydown", { key: "ArrowRight", cancelable: true });
+    fireEvent(window, arrow);
+    expect(arrow.defaultPrevented).toBe(true);
+    expect(content.style.transform).not.toBe(origin);
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(content.style.transform).toBe(origin);
     const calls = vi.mocked(renderMermaidSvg).mock.calls.length;
     rerender(renderViewer());
     expect(vi.mocked(renderMermaidSvg)).toHaveBeenCalledTimes(calls);
-    expect(container.querySelector("svg")).toBe(svg);
+    expect(container.querySelector(".visual-viewer__stage svg")).toBe(svg);
     expect(screen.getByText("118%")).toBeVisible();
     expect(container.querySelector("img, canvas")).toBeNull();
   });
@@ -348,8 +389,8 @@ describe("VisualViewer", () => {
     });
     fireEvent.load(image);
     expect(screen.getByText("189%")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "100%" }));
-    expect(screen.getAllByText("100%")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "原尺寸" }));
+    expect(screen.getAllByText("100%")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: /^放大$/u }));
     expect(screen.getByText("118%")).toBeVisible();
     expect(image).toHaveAttribute("src", "https://example.test/image.png");
@@ -404,7 +445,9 @@ describe("VisualViewer", () => {
       expect(
         container.querySelector("object, iframe, script, .visual-viewer__diagram"),
       ).toBeNull();
-      expect(screen.getByRole("button", { name: "100%" })).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: locale === "en-US" ? "Actual size" : "原尺寸" }),
+      ).toBeDisabled();
       expect(screen.getByRole("button", { name: close })).toBeEnabled();
       fireEvent.keyDown(window, { key: "Escape" });
       expect(onClose).toHaveBeenCalledOnce();
@@ -442,7 +485,9 @@ describe("VisualViewer", () => {
       "/tmp/diagram.svg",
     );
     expect(
-      container.querySelector("svg, object, iframe, script, .visual-viewer__diagram"),
+      container.querySelector(
+        ".visual-viewer__stage svg, object, iframe, script, .visual-viewer__diagram",
+      ),
     ).toBeNull();
   });
 
@@ -484,7 +529,9 @@ describe("VisualViewer", () => {
       "data-visual-image-source",
       "asset://localhost/pictures/a b.svg",
     );
-    expect(container.querySelector("svg, object, iframe, script")).toBeNull();
+    expect(
+      container.querySelector(".visual-viewer__stage svg, object, iframe, script"),
+    ).toBeNull();
   });
 
   it.each([
@@ -653,6 +700,79 @@ describe("VisualViewer", () => {
     }
   });
 
+  it("opens a wide chart at readable size around the chosen region and still fits on demand", async () => {
+    vi.mocked(renderMermaidSvg).mockResolvedValueOnce(
+      '<svg viewBox="0 0 2600 170"><text>wide</text></svg>',
+    );
+    const { container } = render(
+      <AppSettingsProvider storage={null}>
+        <VisualViewer
+          onClose={vi.fn()}
+          visual={{ kind: "mermaid", source: "flowchart LR", title: "长图", focusX: 0.9 }}
+        />
+      </AppSettingsProvider>,
+    );
+    Object.defineProperties(container.querySelector(".visual-viewer__stage"), {
+      clientWidth: { value: 900 },
+      clientHeight: { value: 600 },
+    });
+    await screen.findByText("wide");
+    const content = container.querySelector<HTMLElement>(".visual-viewer__content")!;
+    expect(content.style.width).toBe("2600px");
+    expect(content.style.transform).toContain("-1724px");
+    const stage = container.querySelector(".visual-viewer__stage")!;
+    fireEvent.wheel(stage, { deltaX: -150, deltaY: 2 });
+    expect(content.style.transform).toContain("-1574px");
+    expect(content.style.width).toBe("2600px");
+    fireEvent.keyDown(window, { key: "ArrowLeft", shiftKey: true });
+    expect(content.style.transform).toContain("-1374px");
+    fireEvent.wheel(stage, { deltaY: 600, shiftKey: true });
+    expect(content.style.transform).toContain("-1724px");
+    const slider = screen.getByRole("slider", { name: "图表横向位置" });
+    expect(screen.getByLabelText("向右平移")).toBeDisabled();
+    fireEvent.change(slider, { target: { value: 0 } });
+    expect(content.style.transform).toContain("translate(24px");
+    expect(screen.getByLabelText("向左平移")).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("向右平移"));
+    expect(content.style.transform).toContain("-561px");
+    fireEvent.change(slider, { target: { value: 500 } });
+    expect(content.style.transform).toContain("-850px");
+    fireEvent.keyDown(window, { key: "0" });
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(parseFloat(content.style.width)).toBeCloseTo(852);
+  });
+  it("centers an off-axis click and can fit the whole diagram below the image zoom limit", async () => {
+    vi.mocked(renderMermaidSvg).mockResolvedValueOnce(
+      '<svg viewBox="0 0 10000 900"><text>panorama</text></svg>',
+    );
+    const { container } = render(
+      <AppSettingsProvider storage={null}>
+        <VisualViewer
+          onClose={vi.fn()}
+          visual={{
+            kind: "mermaid",
+            source: "graph LR",
+            title: "质量门",
+            focusX: 0.8,
+            focusY: 0.98,
+          }}
+        />
+      </AppSettingsProvider>,
+    );
+    Object.defineProperties(container.querySelector(".visual-viewer__stage"), {
+      clientWidth: { value: 900 },
+      clientHeight: { value: 600 },
+    });
+    await screen.findByText("panorama");
+    const content = container.querySelector<HTMLElement>(".visual-viewer__content")!;
+    expect(content.style.transform).toContain("-324px");
+    fireEvent.keyDown(window, { key: "0" });
+    expect(parseFloat(content.style.width)).toBeCloseTo(852);
+    fireEvent.keyDown(window, { key: "-" });
+    expect(parseFloat(content.style.width)).toBeCloseTo(852);
+    fireEvent.keyDown(window, { key: "+" });
+    expect(parseFloat(content.style.width)).toBeCloseTo(852 * 1.18);
+  });
   it("renders Mermaid and exposes zoom, fit and close controls", async () => {
     const onClose = vi.fn();
     const returnTarget = document.createElement("button");
@@ -676,8 +796,8 @@ describe("VisualViewer", () => {
     await waitFor(() => expect(screen.getByText("diagram")).toBeVisible());
     const scaleLabel = screen.getByText("架构图").nextElementSibling;
     await waitFor(() => expect(scaleLabel).not.toHaveTextContent("100%"));
-    fireEvent.click(screen.getByRole("button", { name: "100%" }));
-    await waitFor(() => expect(screen.getAllByText("100%")).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "原尺寸" }));
+    await waitFor(() => expect(screen.getAllByText("100%")).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: /^放大$/u }));
     expect(screen.getByText("118%")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "关闭查看器" }));

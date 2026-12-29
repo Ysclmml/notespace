@@ -137,6 +137,70 @@ async function setup(autoSave = false) {
 }
 afterEach(cleanup);
 describe("AppShell external files", () => {
+  it("does not rewrite a clean document when a draft returns to the saved bytes", async () => {
+    const adapter = await setup();
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "# 修改" } });
+    fireEvent.change(input, { target: { value: "# Original" } });
+    expect(screen.queryByLabelText("未保存")).toBeNull();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    });
+    expect(adapter.saveDocument).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "关闭 note.md" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("protects a revert while an older snapshot is being written", async () => {
+    const adapter = await setup();
+    let finish!: () => void;
+    adapter.saveDocument.mockImplementationOnce(async (path, content) => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      adapter.files.set(path, { text: content, revision: "two" });
+      return { path, bytesWritten: content.length, diskRevision: "two" };
+    });
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "# 修改" } });
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await waitFor(() => expect(finish).toBeDefined());
+    fireEvent.change(input, { target: { value: "# Original" } });
+    fireEvent.click(screen.getByRole("button", { name: "关闭 note.md" }));
+    await act(async () => finish());
+    expect(input).toBeInTheDocument();
+    expect(screen.getByLabelText("未保存")).toBeInTheDocument();
+    const cancel = screen.queryByRole("button", { name: "取消" });
+    if (cancel) fireEvent.click(cancel);
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await waitFor(() =>
+      expect(adapter.saveDocument).toHaveBeenLastCalledWith(PATH, "# Original", "two"),
+    );
+    await waitFor(() => expect(screen.queryByLabelText("未保存")).toBeNull());
+  });
+  it("coalesces repeated saves but still persists an explicit revert queued behind them", async () => {
+    const adapter = await setup();
+    let finish!: () => void;
+    adapter.saveDocument.mockImplementationOnce(async (path, content) => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      adapter.files.set(path, { text: content, revision: "two" });
+      return { path, bytesWritten: content.length, diskRevision: "two" };
+    });
+    const save = () => fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "# 中文" } });
+    save();
+    await waitFor(() => expect(finish).toBeDefined());
+    save();
+    fireEvent.change(input, { target: { value: "# Original" } });
+    save();
+    await act(async () => finish());
+    await waitFor(() => expect(adapter.saveDocument).toHaveBeenCalledTimes(2));
+    expect(adapter.saveDocument).toHaveBeenLastCalledWith(PATH, "# Original", "two");
+    expect(adapter.files.get(PATH)?.text).toBe("# Original");
+    expect(screen.queryByLabelText("未保存")).toBeNull();
+  });
   it("allows Save As to a previously closed clean cached path", async () => {
     const adapter = await setup();
     fireEvent.click(screen.getByRole("button", { name: "关闭 note.md" }));
@@ -197,6 +261,27 @@ describe("AppShell external files", () => {
     );
     expect(screen.queryByLabelText("外部文件变化")).toBeNull();
   });
+  it("reports a draft conflict before a slow workspace listing completes", async () => {
+    const adapter = await setup();
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    adapter.listWorkspace.mockImplementationOnce(async () => {
+      await stalled;
+      return [];
+    });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "# Local" } });
+    adapter.files.set(PATH, { text: "# Other", revision: "two" });
+    act(() => adapter.changed());
+    try {
+      await screen.findByLabelText("外部文件变化");
+      expect(screen.getByRole("textbox")).toHaveValue("# Local");
+      expect(adapter.saveDocument).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => release());
+    }
+  });
   it("keeps unsaved content, pauses autosave, and confirms before reading disk", async () => {
     const adapter = await setup(true);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "# My draft" } });
@@ -223,6 +308,13 @@ describe("AppShell external files", () => {
     adapter.files.set(PATH, { text: "# External", revision: "two" });
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });
     const banner = await screen.findByLabelText("外部文件变化");
+    expect(adapter.files.get(PATH)?.text).toBe("# External");
+    fireEvent.click(within(banner).getByRole("button", { name: "对比差异" }));
+    const dialog = await screen.findByRole("dialog", { name: "磁盘与草稿对比" });
+    expect(await within(dialog).findByText("# External")).toBeInTheDocument();
+    expect(within(dialog).getByText("# My draft")).toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("textbox")).toHaveValue("# My draft");
     expect(adapter.files.get(PATH)?.text).toBe("# External");
     const overwrite = await within(banner).findByRole("button", {
       name: "用当前内容覆盖磁盘",
